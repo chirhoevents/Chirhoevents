@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma'
 // Siblings legitimately share a parent email, but the same address showing up on
 // dozens of different participants means someone is typing one address (often the
 // group's or organizer's own) into every form, which floods that inbox.
-export const MAX_FORMS_PER_PARENT_EMAIL = 4
+export const MAX_FORMS_PER_PARENT_EMAIL = 5
 
 export const PARENT_EMAIL_LIMIT_MESSAGE =
   `This parent/guardian email has already been used for ${MAX_FORMS_PER_PARENT_EMAIL} liability forms for this event. ` +
