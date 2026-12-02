@@ -7,6 +7,7 @@ import { resolveReplyTo } from '@/lib/email-reply-to'
 import { checkGroupParticipantCapacity, GROUP_CAPACITY_FULL_MESSAGE } from '@/lib/group-participant-capacity'
 import { hasEventEnded, EVENT_ENDED_FORM_MESSAGE } from '@/lib/event-ended'
 import { ageFromDateOfBirth, ADULT_DOB_ON_YOUTH_FORM_MESSAGE } from '@/lib/youth-age'
+import { parentEmailLimitReached, PARENT_EMAIL_LIMIT_MESSAGE } from '@/lib/parent-email-limit'
 
 const resend = new Resend(process.env.RESEND_API_KEY!)
 
@@ -109,6 +110,10 @@ export async function POST(request: NextRequest) {
 
       // Check if a liability form already exists for this individual
       const existingForm = individualRegistration.liabilityForms[0]
+
+      if (await parentEmailLimitReached(individualRegistration.eventId, parent_email, existingForm?.id)) {
+        return NextResponse.json({ error: PARENT_EMAIL_LIMIT_MESSAGE }, { status: 429 })
+      }
 
       if (existingForm) {
         // Update the existing form with new data and parent token
@@ -235,6 +240,10 @@ export async function POST(request: NextRequest) {
       const updateTargetId =
         pendingSamePerson?.id ??
         (confirm_duplicate && duplicate_action === 'update' ? existing_form_id : null)
+
+      if (await parentEmailLimitReached(groupRegistration.eventId, parent_email, updateTargetId)) {
+        return NextResponse.json({ error: PARENT_EMAIL_LIMIT_MESSAGE }, { status: 429 })
+      }
 
       if (updateTargetId) {
         const existingForm = await prisma.liabilityForm.findFirst({
