@@ -208,7 +208,7 @@ export default function ApplyLateFeeModal({
             <Card className="p-4 bg-gray-50 text-sm space-y-2">
               <div className="font-medium">{targets.length} registrations selected</div>
               <p className="text-gray-600">
-                Each registration's event late fee percentage will be applied to its remaining
+                Each registration&apos;s event late fee percentage will be applied to its remaining
                 balance. Registrations with nothing owed, or whose event has no late fee, are
                 skipped.
               </p>
