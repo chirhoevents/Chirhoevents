@@ -18,6 +18,7 @@ import BulkEmailModal from '@/components/admin/registrations/BulkEmailModal'
 import EditGroupRegistrationModal from '@/components/admin/EditGroupRegistrationModal'
 import EditIndividualRegistrationModal from '@/components/admin/EditIndividualRegistrationModal'
 import RefundModal from '@/components/admin/RefundModal'
+import ApplyLateFeeModal, { type LateFeeTarget } from '@/components/admin/registrations/ApplyLateFeeModal'
 import EmailResendModal from '@/components/admin/EmailResendModal'
 import { usePermissions } from '@/hooks/usePermissions'
 
@@ -89,6 +90,7 @@ export default function AllRegistrationsClient() {
   const [emailModalReg, setEmailModalReg] = useState<Registration | null>(null)
   const [refundModalReg, setRefundModalReg] = useState<Registration | null>(null)
   const [showBulkEmailModal, setShowBulkEmailModal] = useState(false)
+  const [lateFeeTargets, setLateFeeTargets] = useState<LateFeeTarget[] | null>(null)
 
   // Debounced search
   const [debouncedSearch, setDebouncedSearch] = useState('')
@@ -228,8 +230,7 @@ export default function AllRegistrationsClient() {
   }
 
   const handleApplyLateFee = (reg: Registration) => {
-    // For now, redirect to the registration page where late fee can be applied
-    window.location.href = `/dashboard/admin/events/${reg.eventId}/registrations/${reg.id}`
+    setLateFeeTargets([{ id: reg.id, type: reg.type, name: reg.groupName }])
   }
 
   const handleMarkPayment = (reg: Registration) => {
@@ -238,7 +239,11 @@ export default function AllRegistrationsClient() {
   }
 
   const handleBulkApplyLateFee = () => {
-    alert('Bulk late fee application: This will be implemented with individual payment management.')
+    const targets = registrations
+      .filter((r) => selectedIds.has(r.id))
+      .map((r) => ({ id: r.id, type: r.type, name: r.groupName }))
+    if (targets.length === 0) return
+    setLateFeeTargets(targets)
   }
 
   const handleBulkMarkPayments = () => {
@@ -475,6 +480,20 @@ export default function AllRegistrationsClient() {
           registrationType={emailModalReg.type}
           defaultRecipientEmail={emailModalReg.leaderEmail}
           defaultRecipientName={emailModalReg.leaderName}
+        />
+      )}
+
+      {/* Apply Late Fee Modal (manual only) */}
+      {lateFeeTargets && (
+        <ApplyLateFeeModal
+          isOpen={true}
+          onClose={() => setLateFeeTargets(null)}
+          targets={lateFeeTargets}
+          onApplied={() => {
+            fetchRegistrations(pagination.page)
+            setLateFeeTargets(null)
+            setSelectedIds(new Set())
+          }}
         />
       )}
 
