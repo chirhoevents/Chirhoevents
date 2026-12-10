@@ -260,3 +260,87 @@ export function buildVendorInvoiceEmail(
 
   return { subject, html }
 }
+
+export interface VendorReceiptPayment {
+  amount: number
+  method: string
+  checkNumber: string | null
+  date: Date
+  reference: string
+}
+
+const RECEIPT_METHOD_LABELS: Record<string, string> = {
+  check: 'Check',
+  cash: 'Cash',
+  bank_transfer: 'Bank transfer',
+  card: 'Card',
+  stripe: 'Card (online)',
+  manual: 'Manual',
+  other: 'Other',
+}
+
+/**
+ * Receipt for a vendor booth payment. Pass `payment` for a single recorded
+ * payment; pass null for an account summary (covers online portal payments,
+ * which have no individual payment row).
+ */
+export function buildVendorReceipt(
+  vendor: AdminVendor,
+  payment: VendorReceiptPayment | null
+): { subject: string; bodyHtml: string; title: string } {
+  const lineItems = (vendor.invoiceLineItems as InvoiceLineItem[] | null) || []
+  const total = Number(vendor.invoiceTotal || 0)
+  const amountPaid = Number(vendor.amountPaid || 0)
+  const balance = Math.max(0, toCents(total - amountPaid))
+  const fmtDate = (d: Date) =>
+    d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })
+  const row = (label: string, value: string, bold = false) =>
+    `<tr><td style="padding:6px 0;color:#666;font-size:14px;">${label}</td><td style="padding:6px 0;text-align:right;${bold ? 'font-weight:700;color:#1E3A5F;' : ''}font-size:14px;">${value}</td></tr>`
+
+  const items = lineItems
+    .map(
+      (i) =>
+        `<tr><td style="padding:8px 0;border-bottom:1px solid #e5e5e5;color:#666;font-size:14px;">${escapeHtml(i.description)}</td><td style="padding:8px 0;border-bottom:1px solid #e5e5e5;text-align:right;font-size:14px;">$${Number(i.amount).toFixed(2)}</td></tr>`
+    )
+    .join('')
+
+  const paymentBlock = payment
+    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:16px 0;">
+        ${row('Payment date', fmtDate(payment.date))}
+        ${row('Method', escapeHtml(RECEIPT_METHOD_LABELS[payment.method] || payment.method) + (payment.checkNumber ? ` (check #${escapeHtml(payment.checkNumber)})` : ''))}
+        ${row('Receipt #', escapeHtml(payment.reference.slice(0, 8).toUpperCase()))}
+        ${row('Amount received', `$${payment.amount.toFixed(2)}`, true)}
+      </table>`
+    : `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:16px 0;">
+        ${row('Date issued', fmtDate(new Date()))}
+        ${row('Total received to date', `$${amountPaid.toFixed(2)}`, true)}
+      </table>`
+
+  const bodyHtml = `
+    <h1>Payment Receipt</h1>
+    <p><strong>${escapeHtml(vendor.event.name)}</strong><br>
+    ${escapeHtml(vendor.event.organization?.name || '')}</p>
+    <p>Received from <strong>${escapeHtml(vendor.businessName)}</strong><br>
+    ${escapeHtml(vendor.contactFirstName)} ${escapeHtml(vendor.contactLastName)} · ${escapeHtml(vendor.email)}</p>
+    ${paymentBlock}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:16px 0;">
+      ${items}
+      ${row('Invoice total', `$${total.toFixed(2)}`, true)}
+      ${row('Paid to date', `$${amountPaid.toFixed(2)}`)}
+      ${row('Balance due', `$${balance.toFixed(2)}`, true)}
+    </table>
+    <p style="font-size:14px;color:#666;">${balance === 0 ? '<strong>Paid in full.</strong> ' : ''}Thank you for being a vendor!</p>`
+
+  return {
+    subject: `Payment Receipt - ${vendor.event.name}`,
+    bodyHtml,
+    title: `Receipt - ${vendor.businessName}`,
+  }
+}
+
+/** Standalone printable HTML page for a receipt. */
+export function wrapVendorReceiptForPrint(title: string, bodyHtml: string): string {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
+<style>body{font-family:'Segoe UI',Tahoma,sans-serif;max-width:640px;margin:32px auto;padding:0 24px;color:#222}h1{color:#1E3A5F}@page{margin:0.5in}</style>
+</head><body>${bodyHtml}</body></html>`
+}
