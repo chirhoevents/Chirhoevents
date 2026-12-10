@@ -312,6 +312,44 @@ export default function VendorDetailPanel({
     afterChange()
   }
 
+  // ---------- Receipts ----------
+  const receiptUrl = (paymentId?: string) =>
+    `/api/admin/events/${eventId}/vendors/${vendorId}/receipt${paymentId ? `?paymentId=${paymentId}` : ''}`
+
+  const printReceipt = async (paymentId?: string) => {
+    // Open the window synchronously so popup blockers allow it
+    const win = window.open('', '_blank')
+    const res = await vendorApi<{ html: string }>(getToken, receiptUrl(paymentId))
+    if (!res.ok) {
+      win?.close()
+      alert(`Failed to load receipt: ${res.error}`)
+      return
+    }
+    if (!win) {
+      alert('Allow pop-ups to view the receipt.')
+      return
+    }
+    win.document.open()
+    win.document.write(res.data.html)
+    win.document.close()
+    win.focus()
+    setTimeout(() => win.print(), 300)
+  }
+
+  const emailReceipt = async (paymentId?: string) => {
+    if (!vendor) return
+    if (!confirm(`Email a receipt to ${vendor.email}?`)) return
+    setBusy(`receipt-${paymentId || 'all'}`)
+    const res = await vendorApi(getToken, receiptUrl(), 'POST', { paymentId: paymentId || null })
+    setBusy(null)
+    if (!res.ok) {
+      alert(`Failed to send receipt: ${res.error}`)
+      return
+    }
+    alert('Receipt sent.')
+    afterChange()
+  }
+
   // ---------- Notes ----------
   const addNote = async () => {
     if (!vendor || !note.trim()) return
@@ -824,6 +862,7 @@ export default function VendorDetailPanel({
                               label: `${METHOD_LABELS[p.paymentMethod] || p.paymentMethod} payment${p.checkNumber ? ` · check #${p.checkNumber}` : ''}`,
                               by: who(p.processedBy),
                               notes: p.notes,
+                              receipt: true,
                             })),
                             ...data!.refunds.map((r) => ({
                               id: r.id,
@@ -832,6 +871,7 @@ export default function VendorDetailPanel({
                               label: `Refund (${METHOD_LABELS[r.refundMethod] || r.refundMethod}) · ${r.refundReason.replace(/_/g, ' ')}${r.status !== 'completed' ? ` · ${r.status}` : ''}`,
                               by: who(r.processedBy),
                               notes: r.notes,
+                              receipt: false,
                             })),
                           ]
                             .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
@@ -843,6 +883,21 @@ export default function VendorDetailPanel({
                                     {format(new Date(row.at), 'MMM d, yyyy')} · {row.by}
                                   </p>
                                   {row.notes && <p className="text-xs text-gray-600 mt-1">{row.notes}</p>}
+                                  {row.receipt && (
+                                    <div className="flex gap-3 mt-1 text-xs">
+                                      <button type="button" className="text-[#1E3A5F] underline" onClick={() => printReceipt(row.id)}>
+                                        View / print receipt
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="text-[#1E3A5F] underline disabled:opacity-50"
+                                        disabled={busy === `receipt-${row.id}`}
+                                        onClick={() => emailReceipt(row.id)}
+                                      >
+                                        Email receipt
+                                      </button>
+                                    </div>
+                                  )}
                                 </div>
                                 <span className={`font-semibold ${row.amount < 0 ? 'text-red-600' : 'text-green-600'}`}>
                                   {row.amount < 0 ? '-' : '+'}
@@ -851,6 +906,16 @@ export default function VendorDetailPanel({
                               </div>
                             ))}
                           <p className="text-xs text-gray-500">Online card payments made in the vendor portal are included in the Paid total.</p>
+                        </div>
+                      )}
+                      {Number(vendor.amountPaid || 0) > 0 && (
+                        <div className="flex gap-2 mt-3">
+                          <Button size="sm" variant="outline" onClick={() => printReceipt()}>
+                            Print receipt (all payments)
+                          </Button>
+                          <Button size="sm" variant="outline" disabled={busy === 'receipt-all'} onClick={() => emailReceipt()}>
+                            Email receipt
+                          </Button>
                         </div>
                       )}
                     </section>
