@@ -23,6 +23,7 @@ import {
 import Link from 'next/link'
 import { format } from 'date-fns'
 import RecordAdditionalPaymentModal from '@/components/admin/RecordAdditionalPaymentModal'
+import RefundModal from '@/components/admin/RefundModal'
 import { usePermissions } from '@/hooks/usePermissions'
 import { calculateIndividualPrice, type IndividualPricing } from '@/lib/individual-registration'
 import { getClergyRoleLabel } from '@/lib/clergy-roles'
@@ -137,6 +138,21 @@ export default function RegistrationDetailClient({
   const [showCancelModal, setShowCancelModal] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [cancelReason, setCancelReason] = useState('')
+  const [waiveDepositForfeit, setWaiveDepositForfeit] = useState(false)
+  const [showRefundModal, setShowRefundModal] = useState(false)
+  const [suggestedRefund, setSuggestedRefund] = useState(0)
+
+  // Deposits already paid are kept (non-refundable) on cancellation unless the
+  // admin waives the forfeit. Everything paid beyond the deposit is refundable.
+  const amountPaidTotal = paymentBalance ? Number(paymentBalance.amountPaid) : 0
+  const depositPaid = Math.min(
+    amountPaidTotal,
+    payments
+      .filter(p => p.paymentType === 'deposit' && p.paymentStatus === 'succeeded')
+      .reduce((sum, p) => sum + Number(p.amount), 0)
+  )
+  const depositKept = waiveDepositForfeit ? 0 : depositPaid
+  const refundableAmount = Math.max(0, Math.round((amountPaidTotal - depositKept) * 100) / 100)
 
   // Form data for individual registration
   const [formData, setFormData] = useState(() => {
@@ -255,7 +271,9 @@ export default function RegistrationDetailClient({
           },
           body: JSON.stringify({
             type: registration.type,
-            reason: cancelReason || 'Cancelled by admin',
+            reason:
+              (cancelReason || 'Cancelled by admin') +
+              (depositKept > 0 ? ` (deposit of $${depositKept.toFixed(2)} forfeited)` : ''),
             // Soft cancel: mark the row as cancelled, restore capacity, keep
             // payments / liability forms / participants intact. The row still
             // shows up in the "Cancelled" tab but is excluded from bulk email
@@ -277,16 +295,14 @@ export default function RegistrationDetailClient({
       // Close modal and show success message
       setShowCancelModal(false)
 
-      // Determine where to redirect based on if there's a refund needed
-      const hasPayments = paymentBalance && paymentBalance.amountPaid > 0
-
-      if (hasPayments) {
-        // Redirect to refund page
-        alert(`Registration cancelled successfully!\n\n${result.capacityRestored} spot(s) restored to event capacity.\n\nRedirecting to process refund...`)
-        router.push(`/dashboard/admin/events/${event.id}/registrations?refund=${registration.id}&amount=${paymentBalance.amountPaid}&type=${registration.type}`)
+      if (refundableAmount > 0) {
+        // Open the refund form pre-filled with what is actually refundable
+        // (amount paid minus any forfeited deposit).
+        setSuggestedRefund(refundableAmount)
+        setShowRefundModal(true)
+        alert(`Registration cancelled successfully!\n\n${result.capacityRestored} spot(s) restored to event capacity.${depositKept > 0 ? `\n\n$${depositKept.toFixed(2)} deposit kept (non-refundable).` : ''}\n\nA refund of $${refundableAmount.toFixed(2)} is suggested. You can adjust or close the refund form.`)
       } else {
-        // No refund needed, just go back to registrations
-        alert(`Registration cancelled successfully!\n\n${result.capacityRestored} spot(s) restored to event capacity.`)
+        alert(`Registration cancelled successfully!\n\n${result.capacityRestored} spot(s) restored to event capacity.${depositKept > 0 ? `\n\n$${depositKept.toFixed(2)} deposit kept (non-refundable); no refund due.` : ''}`)
         router.push(`/dashboard/admin/events/${event.id}/registrations`)
       }
     } catch (error) {
@@ -326,12 +342,30 @@ export default function RegistrationDetailClient({
               <p><strong>Registration:</strong> {registrationName}</p>
               <p><strong>Type:</strong> {registration.type === 'group' ? 'Group' : 'Individual'}</p>
               <p><strong>Spots to restore:</strong> {participantCount}</p>
-              {paymentBalance && paymentBalance.amountPaid > 0 && (
-                <p className="text-orange-600 font-medium">
-                  <strong>Refund needed:</strong> ${paymentBalance.amountPaid.toFixed(2)}
-                </p>
+              {amountPaidTotal > 0 && (
+                <>
+                  <p><strong>Amount paid:</strong> ${amountPaidTotal.toFixed(2)}</p>
+                  {depositPaid > 0 && (
+                    <p className={waiveDepositForfeit ? 'text-gray-400 line-through' : 'text-red-600'}>
+                      <strong>Deposit kept (non-refundable):</strong> ${depositPaid.toFixed(2)}
+                    </p>
+                  )}
+                  <p className="text-orange-600 font-medium">
+                    <strong>Suggested refund:</strong> ${refundableAmount.toFixed(2)}
+                  </p>
+                </>
               )}
             </div>
+            {depositPaid > 0 && (
+              <label className="flex items-center gap-2 mt-3 text-sm text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={waiveDepositForfeit}
+                  onChange={(e) => setWaiveDepositForfeit(e.target.checked)}
+                />
+                Waive deposit forfeit (refund the deposit too)
+              </label>
+            )}
           </div>
 
           <div className="mb-4">
@@ -664,6 +698,19 @@ export default function RegistrationDetailClient({
 
         {/* Cancel Confirmation Modal */}
         <CancelConfirmationModal />
+        <RefundModal
+          isOpen={showRefundModal}
+          onClose={() => {
+            setShowRefundModal(false)
+            router.push(`/dashboard/admin/events/${event.id}/registrations`)
+          }}
+          registrationId={registration.id}
+          registrationType={registration.type}
+          currentBalance={paymentBalance ? Number(paymentBalance.amountRemaining) : 0}
+          amountPaid={amountPaidTotal}
+          suggestedAmount={suggestedRefund}
+          onRefundProcessed={() => setShowRefundModal(false)}
+        />
       </div>
     )
   }
@@ -1236,6 +1283,19 @@ export default function RegistrationDetailClient({
 
       {/* Cancel Confirmation Modal */}
       <CancelConfirmationModal />
+      <RefundModal
+        isOpen={showRefundModal}
+        onClose={() => {
+          setShowRefundModal(false)
+          router.push(`/dashboard/admin/events/${event.id}/registrations`)
+        }}
+        registrationId={registration.id}
+        registrationType={registration.type}
+        currentBalance={paymentBalance ? Number(paymentBalance.amountRemaining) : 0}
+        amountPaid={amountPaidTotal}
+        suggestedAmount={suggestedRefund}
+        onRefundProcessed={() => setShowRefundModal(false)}
+      />
     </div>
   )
 }
