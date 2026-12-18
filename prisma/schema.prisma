@@ -3722,6 +3722,10 @@ model PizzaFundraiser {
   externalPayNote    String?  @map("external_pay_note") @db.Text
   payLaterEnabled    Boolean  @default(true) @map("pay_later_enabled")
   payLaterNote       String?  @map("pay_later_note") @db.Text
+  // Automatic reminder: this many days before the deadline, email groups that
+  // have not ordered and groups with an unpaid order, once. null = off.
+  autoRemindDaysBefore Int?   @map("auto_remind_days_before")
+  autoReminderSentAt DateTime? @map("auto_reminder_sent_at") @db.Timestamptz(6)
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -3761,9 +3765,14 @@ model PizzaOrder {
   totalAmount           Decimal  @default(0) @map("total_amount") @db.Decimal(10, 2)
   // card | external | pay_later (what the group leader chose), null until chosen
   paymentMethod         String?  @map("payment_method") @db.VarChar(20)
-  // unpaid | paid
+  // unpaid | paid | refunded (a partial refund stays 'paid' with refundedAmount set)
   paymentStatus         String   @default("unpaid") @map("payment_status") @db.VarChar(20)
   paidAt                DateTime? @map("paid_at") @db.Timestamptz(6)
+  refundedAmount        Decimal  @default(0) @map("refunded_amount") @db.Decimal(10, 2)
+  refundedAt            DateTime? @map("refunded_at") @db.Timestamptz(6)
+  // Group leader asked the org to change a locked (paid or closed) order
+  changeRequestedAt     DateTime? @map("change_requested_at") @db.Timestamptz(6)
+  changeRequestNote     String?  @map("change_request_note") @db.Text
   stripePaymentIntentId String?  @map("stripe_payment_intent_id") @db.VarChar(255)
   receiptUrl            String?  @map("receipt_url") @db.Text
   // Group leader's note on the order, and the org's private note

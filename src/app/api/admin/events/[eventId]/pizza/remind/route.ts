@@ -35,7 +35,7 @@ export async function POST(
     let groupIds: string[]
     if (audience === 'unpaid') {
       const orders = await prisma.pizzaOrder.findMany({
-        where: { fundraiserId: fundraiser.id, paymentStatus: { not: 'paid' }, groupRegistration: { cancelledAt: null } },
+        where: { fundraiserId: fundraiser.id, paymentStatus: 'unpaid', groupRegistration: { cancelledAt: null } },
         select: { groupRegistrationId: true },
       })
       groupIds = orders.map((o) => o.groupRegistrationId)

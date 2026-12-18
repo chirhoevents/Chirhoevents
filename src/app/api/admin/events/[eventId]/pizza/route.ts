@@ -21,6 +21,8 @@ function serialize(
     externalPayNote: fundraiser?.externalPayNote ?? '',
     payLaterEnabled: fundraiser?.payLaterEnabled ?? true,
     payLaterNote: fundraiser?.payLaterNote ?? '',
+    autoRemindDaysBefore: fundraiser?.autoRemindDaysBefore ?? null,
+    autoReminderSentAt: fundraiser?.autoReminderSentAt ?? null,
     flavors: flavors.map((f) => ({
       id: f.id,
       name: f.name,
@@ -111,10 +113,21 @@ export async function PUT(
         payLaterEnabled: v.payLaterEnabled,
         payLaterNote: v.payLaterNote,
       }
+      const before = await tx.pizzaFundraiser.findUnique({ where: { eventId } })
+      const reminderData = {
+        autoRemindDaysBefore: v.autoRemindDaysBefore,
+        // A new deadline or new timing earns a fresh automatic reminder
+        autoReminderSentAt:
+          before &&
+          before.autoRemindDaysBefore === v.autoRemindDaysBefore &&
+          before.orderDeadline?.getTime() === v.orderDeadline?.getTime()
+            ? before.autoReminderSentAt
+            : null,
+      }
       const fundraiser = await tx.pizzaFundraiser.upsert({
         where: { eventId },
-        create: { eventId, organizationId: orgId, ...data },
-        update: data,
+        create: { eventId, organizationId: orgId, ...data, ...reminderData },
+        update: { ...data, ...reminderData },
       })
 
       // Flavors: update existing, create new, and retire (not delete) ones the

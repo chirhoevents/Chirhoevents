@@ -20,8 +20,8 @@ export async function POST(request: NextRequest) {
     if (!order || order.totalPizzas === 0) {
       return NextResponse.json({ error: 'Add some pizzas to your order first.' }, { status: 400 })
     }
-    if (order.paymentStatus === 'paid') {
-      return NextResponse.json({ error: 'This order is already paid.' }, { status: 400 })
+    if (order.paymentStatus !== 'unpaid') {
+      return NextResponse.json({ error: 'This order has already been paid.' }, { status: 400 })
     }
 
     const method = body?.method

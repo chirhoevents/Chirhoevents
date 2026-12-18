@@ -30,6 +30,19 @@ export interface PizzaFlavorLike {
   price: Prisma.Decimal | number | string | null
 }
 
+/**
+ * Money actually kept from an order: what was paid minus any refund. Unpaid
+ * and fully refunded orders count as zero.
+ */
+export function netCollected(order: {
+  paymentStatus: string
+  totalAmount: Prisma.Decimal | number | string
+  refundedAmount?: Prisma.Decimal | number | string | null
+}): number {
+  if (order.paymentStatus !== 'paid') return 0
+  return roundMoney(Number(order.totalAmount) - Number(order.refundedAmount ?? 0))
+}
+
 /** Dollars, rounded to cents. */
 export function roundMoney(n: number): number {
   return Math.round(n * 100) / 100
@@ -129,6 +142,7 @@ export function priceOrder(
 // ---------------------------------------------------------------------------
 
 export interface PizzaSettingsInput {
+  autoRemindDaysBefore: number | null
   enabled: boolean
   title: string
   note: string | null
@@ -182,6 +196,18 @@ export function validatePizzaSettings(
     return { ok: false, error: 'Add the payment link, or turn off "Pay elsewhere".' }
   }
 
+  let autoRemindDaysBefore: number | null = null
+  if (raw?.autoRemindDaysBefore !== null && raw?.autoRemindDaysBefore !== undefined && raw?.autoRemindDaysBefore !== '') {
+    const days = Number(raw.autoRemindDaysBefore)
+    if (!Number.isInteger(days) || days < 1 || days > 14) {
+      return { ok: false, error: 'Automatic reminders can go out 1 to 14 days before the deadline.' }
+    }
+    if (!orderDeadline) {
+      return { ok: false, error: 'Set an order deadline to use automatic reminders.' }
+    }
+    autoRemindDaysBefore = days
+  }
+
   const flavorsRaw: any[] = Array.isArray(raw?.flavors) ? raw.flavors : []
   if (flavorsRaw.length > PIZZA_MAX_FLAVORS) {
     return { ok: false, error: `You can have at most ${PIZZA_MAX_FLAVORS} flavors.` }
@@ -223,6 +249,7 @@ export function validatePizzaSettings(
   return {
     ok: true,
     value: {
+      autoRemindDaysBefore,
       enabled,
       title,
       note: text(raw?.note, 5000),
@@ -320,6 +347,9 @@ export async function savePricedOrder(args: {
         notes: args.notes,
         stripePaymentIntentId: null,
         paymentMethod: args.existingPaymentMethod === 'card' ? null : args.existingPaymentMethod,
+        // Saving a change answers any pending "please change my order" request
+        changeRequestedAt: null,
+        changeRequestNote: null,
       },
     })
     await tx.pizzaOrderItem.deleteMany({ where: { orderId: saved.id } })

@@ -18,7 +18,7 @@ const stripe = process.env.STRIPE_SECRET_KEY
 function serialize(ctx: Exclude<Awaited<ReturnType<typeof loadGroupLeaderPizza>>, { error: NextResponse }>) {
   const { fundraiser, order } = ctx
   const open = isOrderingOpen(fundraiser)
-  const paid = order?.paymentStatus === 'paid'
+  const locked = !!order && order.paymentStatus !== 'unpaid'
   return {
     title: fundraiser.title,
     note: fundraiser.note,
@@ -26,7 +26,8 @@ function serialize(ctx: Exclude<Awaited<ReturnType<typeof loadGroupLeaderPizza>>
     orderDeadline: fundraiser.orderDeadline,
     orderingOpen: open,
     // Editable until the deadline, and until it's been paid for
-    canEdit: open && !paid,
+    canEdit: open && !locked,
+    changeRequestedAt: order?.changeRequestedAt ?? null,
     flavors: fundraiser.flavors.map((f) => ({
       id: f.id,
       name: f.name,
@@ -52,6 +53,7 @@ function serialize(ctx: Exclude<Awaited<ReturnType<typeof loadGroupLeaderPizza>>
           paymentMethod: order.paymentMethod,
           paymentStatus: order.paymentStatus,
           paidAt: order.paidAt,
+          refundedAmount: Number(order.refundedAmount),
           receiptUrl: order.receiptUrl,
           notes: order.notes,
         }
@@ -82,9 +84,9 @@ export async function PUT(request: NextRequest) {
     if (!isOrderingOpen(fundraiser)) {
       return NextResponse.json({ error: 'Pizza ordering is closed.' }, { status: 400 })
     }
-    if (order?.paymentStatus === 'paid') {
+    if (order && order.paymentStatus !== 'unpaid') {
       return NextResponse.json(
-        { error: 'This order has been paid, so it can no longer be changed here. Please contact the event organizer.' },
+        { error: 'This order has been paid, so it can no longer be changed here. Use "Request a change" and the organizer will update it.' },
         { status: 400 }
       )
     }

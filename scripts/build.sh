@@ -214,6 +214,12 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name='pizza_orders') THEN
     RAISE EXCEPTION 'Schema drift after db push: pizza_orders table is missing';
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='pizza_fundraisers' AND column_name='auto_remind_days_before') THEN
+    RAISE EXCEPTION 'Schema drift after db push: pizza_fundraisers.auto_remind_days_before is missing';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='pizza_orders' AND column_name='refunded_amount') THEN
+    RAISE EXCEPTION 'Schema drift after db push: pizza_orders.refunded_amount is missing';
+  END IF;
   -- Scheduled survey sends: every surveys query selects these
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='surveys' AND column_name='scheduled_send_mode') THEN
     RAISE EXCEPTION 'Schema drift after db push: surveys.scheduled_send_mode is missing';

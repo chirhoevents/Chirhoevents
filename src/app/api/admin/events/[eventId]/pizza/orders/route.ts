@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { verifyEventAccess } from '@/lib/api-auth'
 import { prisma } from '@/lib/prisma'
-import { priceOrder, savePricedOrder } from '@/lib/pizza'
+import { netCollected, priceOrder, roundMoney, savePricedOrder } from '@/lib/pizza'
 import { sendPizzaEmail } from '@/lib/pizza-email'
 
 const METHOD_LABELS: Record<string, string> = {
@@ -92,6 +92,11 @@ export async function GET(
       paymentMethod: o.paymentMethod,
       paymentStatus: o.paymentStatus,
       paidAt: o.paidAt,
+      refundedAmount: Number(o.refundedAmount),
+      refundedAt: o.refundedAt,
+      changeRequestedAt: o.changeRequestedAt,
+      changeRequestNote: o.changeRequestNote,
+      collected: netCollected(o),
       notes: o.notes,
       adminNotes: o.adminNotes,
       createdAt: o.createdAt,
@@ -103,19 +108,25 @@ export async function GET(
       })),
     }))
 
-    // Totals ignore orders from cancelled group registrations
+    // Totals ignore orders from cancelled group registrations. "amount" is what
+    // groups owe in total (fully refunded orders no longer count), "paid" is
+    // what the org has actually kept (net of refunds), "outstanding" is unpaid.
     const live = rows.filter((r) => !r.groupCancelled)
+    const sum = (list: typeof rows, pick: (r: (typeof rows)[number]) => number) =>
+      roundMoney(list.reduce((t, r) => t + pick(r), 0))
+    const active = live.filter((r) => r.paymentStatus !== 'refunded')
     const totals = {
-      orders: live.length,
-      pizzas: live.reduce((s, r) => s + r.totalPizzas, 0),
-      amount: Math.round(live.reduce((s, r) => s + r.totalAmount, 0) * 100) / 100,
-      paid: Math.round(live.filter((r) => r.paymentStatus === 'paid').reduce((s, r) => s + r.totalAmount, 0) * 100) / 100,
-      outstanding: 0,
+      orders: active.length,
+      pizzas: active.reduce((t, r) => t + r.totalPizzas, 0),
+      amount: sum(active, (r) => r.totalAmount),
+      paid: sum(live, (r) => r.collected),
+      refunded: sum(live, (r) => r.refundedAmount),
+      outstanding: sum(live.filter((r) => r.paymentStatus === 'unpaid'), (r) => r.totalAmount),
+      changeRequests: live.filter((r) => r.changeRequestedAt).length,
     }
-    totals.outstanding = Math.round((totals.amount - totals.paid) * 100) / 100
 
     const flavorTotals = new Map<string, { quantity: number; revenue: number }>()
-    for (const r of live) {
+    for (const r of active) {
       for (const i of r.items) {
         const cur = flavorTotals.get(i.flavorName) || { quantity: 0, revenue: 0 }
         cur.quantity += i.quantity
@@ -133,12 +144,12 @@ export async function GET(
     const methodKeys = ['card', 'external', 'pay_later', 'none'] as const
     const byMethod = methodKeys
       .map((key) => {
-        const subset = live.filter((r) => (r.paymentMethod ?? 'none') === key)
+        const subset = live.filter((r) => (r.paymentMethod ?? 'none') === key && r.paymentStatus !== 'refunded')
         return {
           method: key,
           orders: subset.length,
-          paid: Math.round(subset.filter((r) => r.paymentStatus === 'paid').reduce((s, r) => s + r.totalAmount, 0) * 100) / 100,
-          unpaid: Math.round(subset.filter((r) => r.paymentStatus !== 'paid').reduce((s, r) => s + r.totalAmount, 0) * 100) / 100,
+          paid: sum(subset, (r) => r.collected),
+          unpaid: sum(subset.filter((r) => r.paymentStatus === 'unpaid'), (r) => r.totalAmount),
         }
       })
       .filter((m) => m.orders > 0)
@@ -164,12 +175,12 @@ export async function GET(
       const lines: string[] = []
 
       if (report === 'orders' || report === 'unpaid') {
-        const subset = report === 'unpaid' ? live.filter((r) => r.paymentStatus !== 'paid') : live
+        const subset = report === 'unpaid' ? live.filter((r) => r.paymentStatus === 'unpaid') : active
         lines.push(
           csvLine([
             'Group', 'Parish', 'Group Leader', 'Email', 'Phone',
             ...flavorNames,
-            'Total Pizzas', 'Total Due', 'Payment Method', 'Paid?', 'Paid On', 'Group Note', 'Org Note',
+            'Total Pizzas', 'Total Due', 'Payment Method', 'Status', 'Paid On', 'Refunded', 'Group Note', 'Org Note',
           ])
         )
         for (const r of subset) {
@@ -181,8 +192,9 @@ export async function GET(
               r.totalPizzas,
               r.totalAmount.toFixed(2),
               r.paymentMethod ? METHOD_LABELS[r.paymentMethod] || r.paymentMethod : 'Not chosen yet',
-              r.paymentStatus === 'paid' ? 'Paid' : 'Unpaid',
+              r.paymentStatus === 'paid' ? 'Paid' : r.paymentStatus === 'refunded' ? 'Refunded' : 'Unpaid',
               r.paidAt ? new Date(r.paidAt).toISOString().slice(0, 10) : '',
+              r.refundedAmount > 0 ? r.refundedAmount.toFixed(2) : '',
               r.notes,
               r.adminNotes,
             ])
