@@ -192,8 +192,10 @@ export async function abandonUnpaidCheckout(
   })
 
   // Give back coupon uses claimed at registration (deleted with the
-  // registration below)
-  const redemptions = await prisma.couponRedemption.findMany({
+  // registration below). Only individual sign-ups claim the use up front;
+  // a group's use is counted once its payment is confirmed, so an abandoned
+  // group checkout never took one.
+  const redemptions = type !== 'individual' ? [] : await prisma.couponRedemption.findMany({
     where: { registrationId, registrationType: type },
     select: { couponId: true },
   })

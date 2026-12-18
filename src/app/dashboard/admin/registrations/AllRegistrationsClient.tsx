@@ -19,6 +19,7 @@ import EditGroupRegistrationModal from '@/components/admin/EditGroupRegistration
 import EditIndividualRegistrationModal from '@/components/admin/EditIndividualRegistrationModal'
 import RefundModal from '@/components/admin/RefundModal'
 import ApplyLateFeeModal, { type LateFeeTarget } from '@/components/admin/registrations/ApplyLateFeeModal'
+import ApplyCouponModal, { type CouponTarget } from '@/components/admin/registrations/ApplyCouponModal'
 import EmailResendModal from '@/components/admin/EmailResendModal'
 import { usePermissions } from '@/hooks/usePermissions'
 
@@ -53,6 +54,7 @@ export default function AllRegistrationsClient() {
   const canProcessPayments = can('payments.process')
   const canProcessRefunds = can('payments.refund')
   const canApplyLateFees = can('payments.late_fees')
+  const canApplyCoupons = can('payments.process')
 
   // Filter states
   const [events, setEvents] = useState<Event[]>([])
@@ -91,6 +93,7 @@ export default function AllRegistrationsClient() {
   const [refundModalReg, setRefundModalReg] = useState<Registration | null>(null)
   const [showBulkEmailModal, setShowBulkEmailModal] = useState(false)
   const [lateFeeTargets, setLateFeeTargets] = useState<LateFeeTarget[] | null>(null)
+  const [couponTarget, setCouponTarget] = useState<CouponTarget | null>(null)
 
   // Debounced search
   const [debouncedSearch, setDebouncedSearch] = useState('')
@@ -402,6 +405,7 @@ export default function AllRegistrationsClient() {
         onEditIndividual={setEditingIndividualReg}
         onEmail={setEmailModalReg}
         onApplyLateFee={handleApplyLateFee}
+        onApplyCoupon={(reg) => setCouponTarget({ id: reg.id, type: reg.type, name: reg.groupName })}
         onMarkPayment={handleMarkPayment}
         onRefund={setRefundModalReg}
         isLoading={isLoading}
@@ -410,6 +414,7 @@ export default function AllRegistrationsClient() {
         canProcessPayments={canProcessPayments}
         canProcessRefunds={canProcessRefunds}
         canApplyLateFees={canApplyLateFees}
+        canApplyCoupons={canApplyCoupons}
       />
 
       {/* Edit Group Registration Modal */}
@@ -494,6 +499,16 @@ export default function AllRegistrationsClient() {
             setLateFeeTargets(null)
             setSelectedIds(new Set())
           }}
+        />
+      )}
+
+      {/* Apply Coupon Modal (manual only) */}
+      {couponTarget && (
+        <ApplyCouponModal
+          isOpen={true}
+          onClose={() => setCouponTarget(null)}
+          target={couponTarget}
+          onChanged={() => fetchRegistrations(pagination.page)}
         />
       )}
 

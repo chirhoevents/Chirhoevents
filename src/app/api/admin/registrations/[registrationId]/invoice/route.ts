@@ -161,11 +161,41 @@ export async function GET(
     // Reconcile itemized lines with the actual amount owed. Discounts, late
     // fees, and manual price edits aren't captured per line, so show the
     // difference explicitly instead of leaving the invoice inconsistent.
+    const couponRedemptions = await prisma.couponRedemption.findMany({
+      where: { registrationId, registrationType: registrationType as 'group' | 'individual' },
+      include: { coupon: { select: { code: true, name: true } } },
+      orderBy: { redeemedAt: 'asc' },
+    })
+    const couponLines: LineItem[] = couponRedemptions
+      .filter((r: any) => Number(r.discountApplied) > 0)
+      .map((r: any) => ({
+        description: `Coupon ${r.coupon.code}${r.coupon.name ? ` (${r.coupon.name})` : ''}`,
+        quantity: null,
+        unitPrice: null,
+        amount: -Number(r.discountApplied),
+      }))
+    const lateFeesApplied = paymentBalance ? Number(paymentBalance.lateFeesApplied) : 0
+
+    // Individuals normally show one flat line; itemize it when a coupon or
+    // late fee changed the amount, so the discount is visible.
+    if (!registrationData.lineItems && (couponLines.length > 0 || lateFeesApplied > 0)) {
+      const discounts = couponLines.reduce((sum: number, l: LineItem) => sum + Math.abs(l.amount), 0)
+      registrationData.lineItems = [
+        {
+          description: 'Individual Registration',
+          quantity: 1,
+          unitPrice: null,
+          amount: Math.round((totalDue - lateFeesApplied + discounts) * 100) / 100,
+        },
+      ]
+    }
+
     if (registrationData.lineItems) {
       const lateFees = paymentBalance ? Number(paymentBalance.lateFeesApplied) : 0
       if (lateFees > 0) {
         registrationData.lineItems.push({ description: 'Late Fees', quantity: null, unitPrice: null, amount: lateFees })
       }
+      registrationData.lineItems.push(...couponLines)
       const itemizedTotal = registrationData.lineItems.reduce(
         (sum: number, item: LineItem) => sum + item.amount,
         0
@@ -323,7 +353,7 @@ function generateInvoiceHTML(data: InvoiceData): string {
 
   // Generate line items
   let lineItemsHTML = ''
-  if (registration.type === 'group' && registration.lineItems) {
+  if (registration.lineItems) {
     lineItemsHTML = registration.lineItems.map((item: LineItem) => `
         <tr>
           <td>${item.description}${item.quantity !== null && item.unitPrice !== null ? ` <span style="color: #666;">@ ${formatCurrency(item.unitPrice)}</span>` : ''}</td>

@@ -19,10 +19,12 @@ import {
   Shield,
   XCircle,
   AlertTriangle,
+  Tag,
 } from 'lucide-react'
 import Link from 'next/link'
 import { format } from 'date-fns'
 import RecordAdditionalPaymentModal from '@/components/admin/RecordAdditionalPaymentModal'
+import ApplyCouponModal from '@/components/admin/registrations/ApplyCouponModal'
 import { usePermissions } from '@/hooks/usePermissions'
 import { calculateIndividualPrice, type IndividualPricing } from '@/lib/individual-registration'
 import { getClergyRoleLabel } from '@/lib/clergy-roles'
@@ -109,9 +111,17 @@ interface Payment {
   notes?: string | null
 }
 
+interface AppliedCouponInfo {
+  id: string
+  code: string
+  name: string
+  discountApplied: number
+}
+
 interface RegistrationDetailClientProps {
   event: Event
   registration: IndividualRegistration | GroupRegistration
+  coupons?: AppliedCouponInfo[]
   paymentBalance: PaymentBalance | null
   payments: Payment[]
 }
@@ -119,6 +129,7 @@ interface RegistrationDetailClientProps {
 export default function RegistrationDetailClient({
   event,
   registration,
+  coupons = [],
   paymentBalance: initialPaymentBalance,
   payments: initialPayments,
 }: RegistrationDetailClientProps) {
@@ -132,6 +143,8 @@ export default function RegistrationDetailClient({
 
   const [saving, setSaving] = useState(false)
   const [showPaymentModal, setShowPaymentModal] = useState(false)
+  const [showCouponModal, setShowCouponModal] = useState(false)
+  const [couponChanged, setCouponChanged] = useState(false)
   const [paymentBalance, setPaymentBalance] = useState(initialPaymentBalance)
   const [payments, setPayments] = useState(initialPayments)
   const [showCancelModal, setShowCancelModal] = useState(false)
@@ -567,6 +580,17 @@ export default function RegistrationDetailClient({
                                 ${paymentBalance.amountPaid.toFixed(2)}
                               </span>
                             </div>
+                            {coupons.map((c) => (
+                              <div key={c.id} className="flex justify-between text-sm">
+                                <span className="text-gray-600 flex items-center gap-1">
+                                  <Tag className="h-3 w-3" />
+                                  Coupon <span className="font-mono">{c.code}</span>
+                                </span>
+                                <span className="font-medium text-green-600">
+                                  -${c.discountApplied.toFixed(2)}
+                                </span>
+                              </div>
+                            ))}
                             {paymentBalance.lateFeesApplied > 0 && (
                               <div className="flex justify-between text-sm">
                                 <span className="text-gray-600">Late Fees</span>
@@ -599,6 +623,17 @@ export default function RegistrationDetailClient({
                               {paymentBalance.paymentStatus.replace(/_/g, ' ').toUpperCase()}
                             </Badge>
                           </div>
+
+                          {canProcessPayments && (
+                            <Button
+                              variant="outline"
+                              onClick={() => setShowCouponModal(true)}
+                              className="w-full"
+                            >
+                              <Tag className="h-4 w-4 mr-2" />
+                              Apply Coupon
+                            </Button>
+                          )}
 
                           {canProcessPayments && (
                             <Button
@@ -645,6 +680,20 @@ export default function RegistrationDetailClient({
             </div>
           </div>
         </div>
+
+        {/* Coupon Modal - only for users with payment permissions */}
+        {canProcessPayments && showCouponModal && paymentBalance && (
+          <ApplyCouponModal
+            isOpen={showCouponModal}
+            onClose={() => {
+              setShowCouponModal(false)
+              // Totals live in component state, so reload to show the new ones
+              if (couponChanged) window.location.reload()
+            }}
+            target={{ id: registration.id, type: 'group', name: registration.groupName }}
+            onChanged={() => setCouponChanged(true)}
+          />
+        )}
 
         {/* Payment Modal - only for users with payment permissions */}
         {canProcessPayments && (
@@ -1121,6 +1170,17 @@ export default function RegistrationDetailClient({
                           ${paymentBalance?.amountPaid.toFixed(2)}
                         </span>
                       </div>
+                      {coupons.map((c) => (
+                        <div key={c.id} className="flex justify-between">
+                          <span className="text-gray-600 flex items-center gap-1">
+                            <Tag className="h-3 w-3" />
+                            Coupon <span className="font-mono">{c.code}</span>:
+                          </span>
+                          <span className="font-mono text-green-600 font-semibold">
+                            -${c.discountApplied.toFixed(2)}
+                          </span>
+                        </div>
+                      ))}
                       <div className="flex justify-between border-t pt-3">
                         <span className="font-semibold">Balance Remaining:</span>
                         <span className="font-mono text-orange-600 font-semibold">
@@ -1128,6 +1188,17 @@ export default function RegistrationDetailClient({
                         </span>
                       </div>
                     </div>
+
+                    {canProcessPayments && paymentBalance && (
+                      <Button
+                        variant="outline"
+                        onClick={() => setShowCouponModal(true)}
+                        className="w-full"
+                      >
+                        <Tag className="h-4 w-4 mr-2" />
+                        Apply Coupon
+                      </Button>
+                    )}
 
                     {canProcessPayments && (
                       <Button
@@ -1231,6 +1302,24 @@ export default function RegistrationDetailClient({
             setShowPaymentModal(false)
             router.refresh()
           }}
+        />
+      )}
+
+      {/* Coupon Modal - only for users with payment permissions */}
+      {canProcessPayments && showCouponModal && paymentBalance && (
+        <ApplyCouponModal
+          isOpen={showCouponModal}
+          onClose={() => {
+            setShowCouponModal(false)
+            // Totals live in component state, so reload to show the new ones
+            if (couponChanged) window.location.reload()
+          }}
+          target={{
+            id: registration.id,
+            type: 'individual',
+            name: `${registration.firstName} ${registration.lastName}`,
+          }}
+          onChanged={() => setCouponChanged(true)}
         />
       )}
 

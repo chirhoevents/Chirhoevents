@@ -626,6 +626,19 @@ export async function POST(request: NextRequest) {
         },
       })
 
+      // Record which coupon this group used, so reports, invoices and later
+      // edits can show it (usage is counted once payment is confirmed)
+      if (appliedCoupon) {
+        await tx.couponRedemption.create({
+          data: {
+            couponId: appliedCoupon.id,
+            registrationId: reg.id,
+            registrationType: 'group',
+            discountApplied: appliedCoupon.discountAmount,
+          },
+        })
+      }
+
       // Increment organization's registration counter inside transaction
       await tx.organization.update({
         where: { id: event.organizationId },
