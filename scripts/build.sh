@@ -217,6 +217,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='pizza_fundraisers' AND column_name='auto_remind_days_before') THEN
     RAISE EXCEPTION 'Schema drift after db push: pizza_fundraisers.auto_remind_days_before is missing';
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='pizza_orders' AND column_name='picked_up_at') THEN
+    RAISE EXCEPTION 'Schema drift after db push: pizza_orders.picked_up_at is missing';
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='pizza_orders' AND column_name='refunded_amount') THEN
     RAISE EXCEPTION 'Schema drift after db push: pizza_orders.refunded_amount is missing';
   END IF;

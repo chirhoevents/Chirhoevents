@@ -350,6 +350,9 @@ export async function savePricedOrder(args: {
         // Saving a change answers any pending "please change my order" request
         changeRequestedAt: null,
         changeRequestNote: null,
+        // The contents changed, so what was packed no longer matches
+        packedAt: null,
+        pickedUpAt: null,
       },
     })
     await tx.pizzaOrderItem.deleteMany({ where: { orderId: saved.id } })

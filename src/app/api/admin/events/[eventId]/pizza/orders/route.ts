@@ -37,7 +37,7 @@ export async function GET(
       where: { eventId },
       include: { flavors: { orderBy: { displayOrder: 'asc' } } },
     })
-    const emptyTotals = { orders: 0, pizzas: 0, amount: 0, paid: 0, refunded: 0, outstanding: 0, changeRequests: 0 }
+    const emptyTotals = { orders: 0, pizzas: 0, amount: 0, paid: 0, refunded: 0, outstanding: 0, changeRequests: 0, packed: 0, pickedUp: 0 }
     if (!fundraiser) {
       return NextResponse.json({
         enabled: false,
@@ -104,6 +104,8 @@ export async function GET(
       refundedAt: o.refundedAt,
       changeRequestedAt: o.changeRequestedAt,
       changeRequestNote: o.changeRequestNote,
+      packedAt: o.packedAt,
+      pickedUpAt: o.pickedUpAt,
       collected: netCollected(o),
       notes: o.notes,
       adminNotes: o.adminNotes,
@@ -131,6 +133,8 @@ export async function GET(
       refunded: sum(live, (r) => r.refundedAmount),
       outstanding: sum(live.filter((r) => r.paymentStatus === 'unpaid'), (r) => r.totalAmount),
       changeRequests: live.filter((r) => r.changeRequestedAt).length,
+      packed: active.filter((r) => r.packedAt).length,
+      pickedUp: active.filter((r) => r.pickedUpAt).length,
     }
 
     const flavorTotals = new Map<string, { quantity: number; revenue: number }>()

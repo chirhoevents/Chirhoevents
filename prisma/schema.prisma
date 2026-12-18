@@ -3774,6 +3774,9 @@ model PizzaOrder {
   // Group leader asked the org to change a locked (paid or closed) order
   changeRequestedAt     DateTime? @map("change_requested_at") @db.Timestamptz(6)
   changeRequestNote     String?  @map("change_request_note") @db.Text
+  // Fulfilment: set by the pizza coordinator (pack, then hand over)
+  packedAt              DateTime? @map("packed_at") @db.Timestamptz(6)
+  pickedUpAt            DateTime? @map("picked_up_at") @db.Timestamptz(6)
   stripePaymentIntentId String?  @map("stripe_payment_intent_id") @db.VarChar(255)
   receiptUrl            String?  @map("receipt_url") @db.Text
   // Group leader's note on the order, and the org's private note

@@ -57,7 +57,7 @@ export default function PizzaCoordinatorPage() {
         <h1 className="text-3xl font-bold text-[#1E3A5F] flex items-center gap-3">
           <Pizza className="h-8 w-8 text-[#9C8466]" /> Pizza orders
         </h1>
-        <p className="text-[#6B7280] mt-1">Choose an event to see its orders, print the pack list and mark orders paid.</p>
+        <p className="text-[#6B7280] mt-1">Choose an event to pack and hand out orders, see all orders, or print a pack list if you want paper.</p>
       </div>
 
       {error ? (
@@ -87,11 +87,17 @@ export default function PizzaCoordinatorPage() {
                 {e.orderDeadline && ` · orders close ${new Date(e.orderDeadline).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}`}
               </p>
               <Link
-                href={`/coordinator/pizza/${e.id}`}
+                href={`/coordinator/pizza/${e.id}/pickup`}
                 className="flex items-center justify-between w-full px-4 py-3 bg-[#1E3A5F] text-white rounded-lg hover:bg-[#1E3A5F]/90 transition-colors font-medium group"
               >
-                Open orders
+                Pack &amp; pickup
                 <ArrowRight className="h-5 w-5 group-hover:translate-x-1 transition-transform" />
+              </Link>
+              <Link
+                href={`/coordinator/pizza/${e.id}`}
+                className="flex items-center justify-between w-full px-4 py-3 border border-[#1E3A5F] text-[#1E3A5F] rounded-lg hover:bg-[#1E3A5F]/5 transition-colors font-medium"
+              >
+                All orders &amp; reports
               </Link>
             </CardContent>
           </Card>

@@ -42,6 +42,15 @@ export async function PATCH(
         data.paidAt = null
       }
     }
+    // Fulfilment: packed, then picked up. Picking up implies packed.
+    if (typeof body.packed === 'boolean') {
+      data.packedAt = body.packed ? order.packedAt ?? new Date() : null
+      if (!body.packed) data.pickedUpAt = null
+    }
+    if (typeof body.pickedUp === 'boolean') {
+      data.pickedUpAt = body.pickedUp ? order.pickedUpAt ?? new Date() : null
+      if (body.pickedUp && !order.packedAt) data.packedAt = new Date()
+    }
     if (body.clearChangeRequest === true) {
       data.changeRequestedAt = null
       data.changeRequestNote = null
@@ -60,7 +69,14 @@ export async function PATCH(
     }
     return NextResponse.json({
       success: true,
-      order: { id: updated.id, paymentStatus: updated.paymentStatus, paidAt: updated.paidAt, adminNotes: updated.adminNotes },
+      order: {
+        id: updated.id,
+        paymentStatus: updated.paymentStatus,
+        paidAt: updated.paidAt,
+        adminNotes: updated.adminNotes,
+        packedAt: updated.packedAt,
+        pickedUpAt: updated.pickedUpAt,
+      },
     })
   } catch (err) {
     console.error('Error updating pizza order:', err)

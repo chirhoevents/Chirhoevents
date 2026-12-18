@@ -8,7 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
-import { AlertCircle, Download, Mail, Pencil, Printer, RotateCcw, Trash2 } from 'lucide-react'
+import { AlertCircle, Download, Mail, PackageCheck, Pencil, Printer, RotateCcw, Trash2 } from 'lucide-react'
 
 interface OrderRow {
   id: string
@@ -27,6 +27,8 @@ interface OrderRow {
   refundedAmount: number
   changeRequestedAt: string | null
   changeRequestNote: string | null
+  packedAt?: string | null
+  pickedUpAt?: string | null
   collected: number
   notes: string | null
   adminNotes: string | null
@@ -56,6 +58,8 @@ interface OrdersData {
     refunded: number
     outstanding: number
     changeRequests: number
+    packed?: number
+    pickedUp?: number
   }
   byFlavor: { flavorName: string; quantity: number; revenue: number }[]
   byMethod: { method: 'card' | 'external' | 'pay_later' | 'none'; orders: number; paid: number; unpaid: number }[]
@@ -283,6 +287,11 @@ export default function PizzaOrdersPanel({
             <CardDescription>One order per group. Totals leave out cancelled registrations.</CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Link href={`${printBase}/pickup`}>
+              <Button>
+                <PackageCheck className="h-4 w-4 mr-2" /> Pack &amp; pickup
+              </Button>
+            </Link>
             <Link href={`${printBase}/print`} target="_blank">
               <Button variant="outline">
                 <Printer className="h-4 w-4 mr-2" /> Pack list &amp; slips
@@ -328,12 +337,13 @@ export default function PizzaOrdersPanel({
         )}
 
         {orders && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
             {[
               ['Orders', String(orders.totals.orders)],
               ['Pizzas', String(orders.totals.pizzas)],
               ['Collected', money(orders.totals.paid)],
               ['Still owed', money(orders.totals.outstanding)],
+              ['Picked up', `${orders.totals.pickedUp ?? 0} of ${orders.totals.orders}`],
             ].map(([label, value]) => (
               <div key={label} className="bg-[#F9FAFB] border border-[#E5E7EB] rounded-lg p-3">
                 <p className="text-xs text-[#6B7280]">{label}</p>
@@ -536,6 +546,9 @@ export default function PizzaOrdersPanel({
                         <p className="text-xs text-[#6B7280]">
                           {o.leaderName} · {o.leaderEmail}
                         </p>
+                        {(o.pickedUpAt || o.packedAt) && (
+                          <p className="text-xs mt-1 text-green-700">{o.pickedUpAt ? 'Picked up' : 'Packed'}</p>
+                        )}
                         {o.notes && <p className="text-xs text-[#374151] mt-1 italic">&ldquo;{o.notes}&rdquo;</p>}
                         {o.changeRequestedAt && (
                           <div className="mt-2 text-xs text-amber-900">
