@@ -20,6 +20,7 @@ import {
   Edit,
 } from 'lucide-react'
 import EditRegistrationModal from '@/components/group-leader/EditRegistrationModal'
+import PizzaDashboardCard from '@/components/group-leader/PizzaDashboardCard'
 
 interface DashboardData {
   groupName: string
@@ -51,7 +52,7 @@ interface DashboardData {
 }
 
 export default function GroupLeaderDashboard() {
-  const { selectedEventId, linkedEvents } = useEvent()
+  const { selectedEventId, linkedEvents, currentEvent } = useEvent()
   const { getToken } = useAuth()
   const [data, setData] = useState<DashboardData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -475,6 +476,11 @@ export default function GroupLeaderDashboard() {
             </Link>
           </div>
         </Card>
+
+        {/* Pizza fundraiser (only when the org turned it on for this event) */}
+        {currentEvent?.pizzaEnabled && selectedEventId && (
+          <PizzaDashboardCard eventId={selectedEventId} />
+        )}
 
         {/* CARD 6: Quick Actions */}
         <Card className="p-6 bg-white border-[#D1D5DB]">

@@ -29,6 +29,7 @@ import {
   Key,
   ListOrdered,
   Ticket,
+  Pizza,
   Eye,
   EyeOff,
   Globe,
@@ -635,6 +636,15 @@ export default function EventDetailClient({
                     </Button>
                   </Link>
                 )}
+                <Link href={`/dashboard/admin/events/${event.id}/pizza`}>
+                  <Button
+                    variant="outline"
+                    className="w-full justify-start border-[#1E3A5F] text-[#1E3A5F] hover:bg-[#1E3A5F] hover:text-white"
+                  >
+                    <Pizza className="h-4 w-4 mr-2" />
+                    Pizza Fundraiser
+                  </Button>
+                </Link>
                 {settings?.couponsEnabled && (
                   <Link href={`/dashboard/admin/events/${event.id}/coupons`}>
                     <Button
