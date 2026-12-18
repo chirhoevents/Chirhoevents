@@ -26,6 +26,8 @@ interface Settings {
   pickupInfo: string
   pricePerPizza: string
   orderDeadline: string // datetime-local value
+  autoRemindDaysBefore: string // '' = off
+  autoReminderSentAt: string | null
   cardEnabled: boolean
   externalPayEnabled: boolean
   externalPayUrl: string
@@ -53,6 +55,8 @@ function fromApi(s: any): Settings {
     pickupInfo: s.pickupInfo || '',
     pricePerPizza: s.pricePerPizza ? String(s.pricePerPizza) : '',
     orderDeadline: toLocalInput(s.orderDeadline),
+    autoRemindDaysBefore: s.autoRemindDaysBefore ? String(s.autoRemindDaysBefore) : '',
+    autoReminderSentAt: s.autoReminderSentAt ?? null,
     cardEnabled: !!s.cardEnabled,
     externalPayEnabled: !!s.externalPayEnabled,
     externalPayUrl: s.externalPayUrl || '',
@@ -156,6 +160,7 @@ export default function PizzaFundraiserAdminPage() {
           ...settings,
           pricePerPizza: settings.pricePerPizza === '' ? 0 : Number(settings.pricePerPizza),
           orderDeadline: settings.orderDeadline ? new Date(settings.orderDeadline).toISOString() : null,
+          autoRemindDaysBefore: settings.autoRemindDaysBefore === '' ? null : Number(settings.autoRemindDaysBefore),
           flavors: settings.flavors.map((f) => ({
             id: f.id,
             name: f.name,
@@ -257,6 +262,30 @@ export default function PizzaFundraiserAdminPage() {
                 onChange={(e) => update({ orderDeadline: e.target.value })}
               />
               <p className="text-xs text-[#6B7280] mt-1">Orders and changes close at this time, in your browser&apos;s time zone.</p>
+            </div>
+            <div>
+              <Label htmlFor="pz-auto">Automatic reminder</Label>
+              <select
+                id="pz-auto"
+                value={settings.autoRemindDaysBefore}
+                disabled={!settings.orderDeadline}
+                onChange={(e) => update({ autoRemindDaysBefore: e.target.value })}
+                className="h-10 w-full rounded-md border border-[#D1D5DB] bg-white px-2 text-sm disabled:bg-gray-50"
+              >
+                <option value="">Off</option>
+                {[1, 2, 3, 5, 7].map((d) => (
+                  <option key={d} value={d}>
+                    {d} day{d === 1 ? '' : 's'} before the deadline
+                  </option>
+                ))}
+              </select>
+              <p className="text-xs text-[#6B7280] mt-1">
+                {!settings.orderDeadline
+                  ? 'Set a deadline to turn this on.'
+                  : settings.autoReminderSentAt
+                    ? `Sent on ${new Date(settings.autoReminderSentAt).toLocaleString()}. Changing the deadline or timing sets it up to send again.`
+                    : 'Emails groups that haven\'t ordered and groups with an unpaid order, once.'}
+              </p>
             </div>
           </div>
 

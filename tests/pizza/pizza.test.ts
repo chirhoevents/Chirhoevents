@@ -12,7 +12,9 @@ import {
   availablePaymentMethods,
   validatePizzaSettings,
   flavorUnitPrice,
+  netCollected,
 } from '../../src/lib/pizza'
+import { hasPermission, PORTAL_ONLY_ROLES, PORTAL_ONLY_HOME } from '../../src/lib/permissions'
 
 const flavors = [
   { id: 'cheese', name: 'Cheese', price: null, isActive: true },
@@ -86,6 +88,38 @@ section('Admin settings validation')
   check('duplicate flavor names are rejected', !validatePizzaSettings({ ...good, flavors: [{ name: 'Cheese' }, { name: 'cheese' }] }).ok)
   check('negative price is rejected', !validatePizzaSettings({ ...good, pricePerPizza: -1 }).ok)
   check('a draft (off) can be saved incomplete', validatePizzaSettings({ enabled: false, flavors: [] }).ok)
+}
+
+section('Money kept (net of refunds)')
+{
+  check('unpaid counts as zero', netCollected({ paymentStatus: 'unpaid', totalAmount: 50 }) === 0)
+  check('paid counts in full', netCollected({ paymentStatus: 'paid', totalAmount: 50 }) === 50)
+  check('partial refund is subtracted', netCollected({ paymentStatus: 'paid', totalAmount: 50, refundedAmount: 12.5 }) === 37.5)
+  check('fully refunded counts as zero', netCollected({ paymentStatus: 'refunded', totalAmount: 50, refundedAmount: 50 }) === 0)
+}
+
+section('Automatic reminder setting')
+{
+  const base = {
+    enabled: true, title: 'Fundraiser', pricePerPizza: 10,
+    flavors: [{ name: 'Cheese' }], payLaterEnabled: true,
+  }
+  const deadline = new Date(Date.now() + 10 * 86400000).toISOString()
+  check('reminder days with a deadline pass', validatePizzaSettings({ ...base, orderDeadline: deadline, autoRemindDaysBefore: 3 }).ok)
+  check('reminder days need a deadline', !validatePizzaSettings({ ...base, autoRemindDaysBefore: 3 }).ok)
+  check('reminder days above 14 are rejected', !validatePizzaSettings({ ...base, orderDeadline: deadline, autoRemindDaysBefore: 30 }).ok)
+  check('reminder days of zero are rejected', !validatePizzaSettings({ ...base, orderDeadline: deadline, autoRemindDaysBefore: 0 }).ok)
+}
+
+section('Pizza coordinator role')
+{
+  check('can open the pizza section', hasPermission('pizza_coordinator', 'pizza.access'))
+  check('cannot edit event settings', !hasPermission('pizza_coordinator', 'events.edit'))
+  check('cannot refund payments', !hasPermission('pizza_coordinator', 'payments.refund'))
+  check('cannot view the financial report', !hasPermission('pizza_coordinator', 'reports.view_financial'))
+  check('is portal-only and lands on the pizza page',
+    PORTAL_ONLY_ROLES.includes('pizza_coordinator') && PORTAL_ONLY_HOME['pizza_coordinator'] === '/coordinator/pizza')
+  check('org admin has pizza access', hasPermission('org_admin', 'pizza.access'))
 }
 
 finish()

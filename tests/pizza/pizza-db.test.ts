@@ -83,16 +83,16 @@ async function main() {
 
     await prisma.pizzaOrder.update({ where: { id: orderId }, data: { paymentMethod: 'pay_later' } })
     await savePricedOrder({ ...base, existingPaymentMethod: 'pay_later', ...price([{ flavorId: pep.id, quantity: 1 }]), notes: null })
-    order = await prisma.pizzaOrder.findUnique({ where: { id: orderId } })
+    order = (await prisma.pizzaOrder.findUnique({ where: { id: orderId } })) as typeof order
     check('a pay-later choice survives an edit', order!.paymentMethod === 'pay_later')
 
     section('Card payment must match the order total')
     const bad = await markPizzaOrderPaidFromStripe({ orderId, paymentIntentId: 'pi_wrong', amountReceivedCents: 1000 })
-    order = await prisma.pizzaOrder.findUnique({ where: { id: orderId } })
+    order = (await prisma.pizzaOrder.findUnique({ where: { id: orderId } })) as typeof order
     check('wrong amount is not marked paid', !bad.ok && bad.reason === 'amount_mismatch' && order!.paymentStatus === 'unpaid')
 
     const good = await markPizzaOrderPaidFromStripe({ orderId, paymentIntentId: 'pi_ok', amountReceivedCents: 1200, receiptUrl: 'https://r.test/1' })
-    order = await prisma.pizzaOrder.findUnique({ where: { id: orderId } })
+    order = (await prisma.pizzaOrder.findUnique({ where: { id: orderId } })) as typeof order
     check('matching amount marks it paid by card', good.ok && order!.paymentStatus === 'paid' && order!.paymentMethod === 'card' && !!order!.paidAt)
     check('receipt and intent id stored', order!.receiptUrl === 'https://r.test/1' && order!.stripePaymentIntentId === 'pi_ok')
     const again = await markPizzaOrderPaidFromStripe({ orderId, paymentIntentId: 'pi_ok', amountReceivedCents: 1200 })

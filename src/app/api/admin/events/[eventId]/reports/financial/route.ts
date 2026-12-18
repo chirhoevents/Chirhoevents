@@ -4,6 +4,7 @@ import { verifyEventAccess } from '@/lib/api-auth'
 import { hasPermission } from '@/lib/permissions'
 import { refundReasonLabel } from '@/lib/payment-balance-status'
 import { summarizeEdit } from '@/lib/reports/financial-adjustments'
+import { netCollected, roundMoney } from '@/lib/pizza'
 
 export async function GET(
   request: NextRequest,
@@ -104,6 +105,49 @@ export async function GET(
     const overdueBalance = paymentBalances
       .filter((pb: any) => pb.paymentStatus === 'unpaid')
       .reduce((sum: number, pb: any) => sum + Number(pb.amountRemaining || 0), 0)
+
+    // Pizza fundraiser: tracked on its own, never part of registration revenue,
+    // late fees or balances. Reported as a separate line so the org can see it.
+    const pizzaOrders = await prisma.pizzaOrder.findMany({
+      where:
+        eventId === 'all'
+          ? effectiveOrgId && user!.role !== 'master_admin'
+            ? { event: { organizationId: effectiveOrgId } }
+            : {}
+          : { eventId },
+      select: {
+        totalAmount: true,
+        paymentMethod: true,
+        paymentStatus: true,
+        refundedAmount: true,
+        totalPizzas: true,
+        groupRegistration: { select: { cancelledAt: true } },
+      },
+    })
+    const pizzaLive = pizzaOrders.filter((o) => !o.groupRegistration?.cancelledAt)
+    const pizzaByMethod: Record<string, number> = { card: 0, external: 0, pay_later: 0 }
+    let pizzaCollected = 0
+    let pizzaOutstanding = 0
+    let pizzaRefunded = 0
+    for (const o of pizzaLive) {
+      const kept = netCollected(o)
+      pizzaCollected += kept
+      pizzaRefunded += Number(o.refundedAmount || 0)
+      if (kept > 0) pizzaByMethod[o.paymentMethod ?? 'pay_later'] = (pizzaByMethod[o.paymentMethod ?? 'pay_later'] || 0) + kept
+      if (o.paymentStatus === 'unpaid') pizzaOutstanding += Number(o.totalAmount)
+    }
+    const pizza = {
+      orders: pizzaLive.length,
+      pizzas: pizzaLive.reduce((t, o) => t + o.totalPizzas, 0),
+      collected: roundMoney(pizzaCollected),
+      outstanding: roundMoney(pizzaOutstanding),
+      refunded: roundMoney(pizzaRefunded),
+      byMethod: {
+        card: roundMoney(pizzaByMethod.card),
+        external: roundMoney(pizzaByMethod.external),
+        payLater: roundMoney(pizzaByMethod.pay_later),
+      },
+    }
 
     // If preview, return summary stats only
     if (isPreview) {
@@ -470,6 +514,7 @@ export async function GET(
     }
 
     return NextResponse.json({
+      pizza,
       reportNotes,
       adjustments,
       adjustmentSummary: {

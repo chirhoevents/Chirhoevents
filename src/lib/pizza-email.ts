@@ -33,6 +33,7 @@ export interface Ctx {
   organizationName: string
   eventId: string
   eventName: string
+  timezone: string
   replyTo: string
   fundraiser: {
     id: string
@@ -61,6 +62,7 @@ export async function loadPizzaEmailContext(groupRegistrationId: string): Promis
         select: {
           id: true,
           name: true,
+          timezone: true,
           settings: { select: { contactEmail: true } },
           organization: { select: { name: true, contactEmail: true } },
           pizzaFundraiser: true,
@@ -80,6 +82,7 @@ export async function loadPizzaEmailContext(groupRegistrationId: string): Promis
     organizationName: reg.event.organization.name,
     eventId: reg.event.id,
     eventName: reg.event.name,
+    timezone: reg.event.timezone || 'America/New_York',
     replyTo: resolveReplyTo(reg.event.settings, reg.event.organization),
     fundraiser: {
       id: fundraiser.id,
@@ -143,8 +146,8 @@ export function buildPizzaEmail(kind: PizzaEmailKind, ctx: Ctx, customMessage?: 
   const greet = `<p>Hi ${esc(ctx.leaderName)},</p>`
   const deadline = ctx.fundraiser.orderDeadline
     ? `<p><strong>Order deadline:</strong> ${esc(
-        ctx.fundraiser.orderDeadline.toLocaleString('en-US', { dateStyle: 'long', timeStyle: 'short', timeZone: 'America/New_York' })
-      )} ET</p>`
+        ctx.fundraiser.orderDeadline.toLocaleString('en-US', { dateStyle: 'long', timeStyle: 'short', timeZone: ctx.timezone, timeZoneName: 'short' })
+      )}</p>`
     : ''
   const pickup = ctx.fundraiser.pickupInfo
     ? `<p><strong>Pickup / delivery:</strong><br>${esc(ctx.fundraiser.pickupInfo).replace(/\n/g, '<br>')}</p>`

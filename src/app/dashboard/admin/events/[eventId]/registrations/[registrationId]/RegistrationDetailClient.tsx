@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { format } from 'date-fns'
+import GroupPizzaCard from '@/components/pizza/GroupPizzaCard'
 import RecordAdditionalPaymentModal from '@/components/admin/RecordAdditionalPaymentModal'
 import { usePermissions } from '@/hooks/usePermissions'
 import { calculateIndividualPrice, type IndividualPricing } from '@/lib/individual-registration'
@@ -449,6 +450,8 @@ export default function RegistrationDetailClient({
                     </div>
                   </CardContent>
                 </Card>
+
+                <GroupPizzaCard eventId={event.id} groupRegistrationId={registration.id} />
 
                 {/* Participants List */}
                 {registration.participants && registration.participants.length > 0 && (
