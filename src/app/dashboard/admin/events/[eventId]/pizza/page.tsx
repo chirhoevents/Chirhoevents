@@ -9,8 +9,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { Badge } from '@/components/ui/badge'
-import { ArrowLeft, Download, Loader2, Mail, Pencil, Pizza, Plus, Printer, Trash2 } from 'lucide-react'
+import { ArrowLeft, Loader2, Pizza, Plus, Trash2 } from 'lucide-react'
+import PizzaOrdersPanel from '@/components/pizza/PizzaOrdersPanel'
 
 interface Flavor {
   id?: string
@@ -33,52 +33,6 @@ interface Settings {
   payLaterEnabled: boolean
   payLaterNote: string
   flavors: Flavor[]
-}
-
-interface OrderRow {
-  id: string
-  groupRegistrationId: string
-  groupName: string
-  parishName: string | null
-  leaderName: string
-  leaderEmail: string
-  leaderPhone: string
-  groupCancelled: boolean
-  totalPizzas: number
-  totalAmount: number
-  paymentMethod: 'card' | 'external' | 'pay_later' | null
-  paymentStatus: 'unpaid' | 'paid'
-  paidAt: string | null
-  notes: string | null
-  adminNotes: string | null
-  items: { flavorId: string | null; flavorName: string; quantity: number; unitPrice: number }[]
-}
-
-interface GroupRow {
-  id: string
-  groupName: string
-  parishName: string | null
-  leaderName: string
-  leaderEmail: string
-  leaderPhone: string
-}
-
-interface OrdersData {
-  activeFlavors: { id: string; name: string; price: number }[]
-  orders: OrderRow[]
-  notOrdered: GroupRow[]
-  totals: { orders: number; pizzas: number; amount: number; paid: number; outstanding: number }
-  byFlavor: { flavorName: string; quantity: number; revenue: number }[]
-  byMethod: { method: 'card' | 'external' | 'pay_later' | 'none'; orders: number; paid: number; unpaid: number }[]
-}
-
-type OrderFilter = 'all' | 'unpaid' | 'paid'
-
-const METHOD_LABEL: Record<string, string> = {
-  card: 'Card',
-  external: 'Paying via link',
-  pay_later: 'Pay later',
-  none: 'No method chosen',
 }
 
 const money = (n: number) => `$${n.toFixed(2)}`
@@ -151,16 +105,8 @@ export default function PizzaFundraiserAdminPage() {
   const [eventName, setEventName] = useState('')
   const [stripeReady, setStripeReady] = useState(false)
   const [settings, setSettings] = useState<Settings | null>(null)
-  const [orders, setOrders] = useState<OrdersData | null>(null)
   const [message, setMessage] = useState<{ type: 'ok' | 'error'; text: string } | null>(null)
-  const [filter, setFilter] = useState<OrderFilter>('all')
-  const [search, setSearch] = useState('')
-  const [report, setReport] = useState('orders')
-  const [reminderMessage, setReminderMessage] = useState('')
-  const [reminding, setReminding] = useState<string | null>(null)
-  // Add / edit an order for a group
-  const [editor, setEditor] = useState<{ groupId: string; quantities: Record<string, number>; notes: string; notify: boolean } | null>(null)
-  const [editorSaving, setEditorSaving] = useState(false)
+  const [ordersRefresh, setOrdersRefresh] = useState(0)
 
   const authFetch = useCallback(
     async (url: string, init: RequestInit = {}) => {
@@ -176,11 +122,6 @@ export default function PizzaFundraiserAdminPage() {
     [getToken]
   )
 
-  const loadOrders = useCallback(async () => {
-    const res = await authFetch(`/api/admin/events/${eventId}/pizza/orders`)
-    if (res.ok) setOrders(await res.json())
-  }, [authFetch, eventId])
-
   useEffect(() => {
     ;(async () => {
       try {
@@ -190,7 +131,6 @@ export default function PizzaFundraiserAdminPage() {
           setEventName(body.eventName)
           setStripeReady(!!body.stripeReady)
           setSettings(fromApi(body.settings))
-          await loadOrders()
         } else {
           setMessage({ type: 'error', text: 'Could not load the pizza fundraiser.' })
         }
@@ -198,7 +138,7 @@ export default function PizzaFundraiserAdminPage() {
         setLoading(false)
       }
     })()
-  }, [authFetch, eventId, loadOrders])
+  }, [authFetch, eventId])
 
   const update = (patch: Partial<Settings>) => setSettings((s) => (s ? { ...s, ...patch } : s))
 
@@ -231,120 +171,11 @@ export default function PizzaFundraiserAdminPage() {
       }
       setSettings(fromApi(body.settings))
       setMessage({ type: 'ok', text: settings.enabled ? 'Saved. Group leaders can see the pizza form.' : 'Saved. Pizza ordering is off.' })
-      await loadOrders()
+      setOrdersRefresh((n) => n + 1)
     } catch {
       setMessage({ type: 'error', text: 'Network error. Please try again.' })
     } finally {
       setSaving(false)
-    }
-  }
-
-  const patchOrder = async (orderId: string, body: Record<string, unknown>) => {
-    const res = await authFetch(`/api/admin/events/${eventId}/pizza/orders/${orderId}`, {
-      method: 'PATCH',
-      body: JSON.stringify(body),
-    })
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}))
-      setMessage({ type: 'error', text: err.error || 'Could not update the order.' })
-      return
-    }
-    await loadOrders()
-  }
-
-  const deleteOrder = async (order: OrderRow) => {
-    if (!window.confirm(`Delete ${order.groupName}'s order of ${order.totalPizzas} pizza(s)?`)) return
-    const res = await authFetch(`/api/admin/events/${eventId}/pizza/orders/${order.id}`, { method: 'DELETE' })
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}))
-      setMessage({ type: 'error', text: err.error || 'Could not delete the order.' })
-      return
-    }
-    await loadOrders()
-  }
-
-  const downloadCsv = async () => {
-    const res = await authFetch(`/api/admin/events/${eventId}/pizza/orders?format=csv&report=${report}`)
-    if (!res.ok) {
-      setMessage({ type: 'error', text: 'Could not export the report.' })
-      return
-    }
-    const url = URL.createObjectURL(await res.blob())
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `pizza-${report.replace('_', '-')}.csv`
-    a.click()
-    URL.revokeObjectURL(url)
-  }
-
-  const sendReminders = async (audience: 'unpaid' | 'not_ordered') => {
-    setReminding(audience)
-    setMessage(null)
-    try {
-      const count = await authFetch(`/api/admin/events/${eventId}/pizza/remind`, {
-        method: 'POST',
-        body: JSON.stringify({ audience, dryRun: true }),
-      })
-      const countBody = await count.json().catch(() => ({}))
-      if (!count.ok) {
-        setMessage({ type: 'error', text: countBody.error || 'Could not send reminders.' })
-        return
-      }
-      if (!countBody.recipients) {
-        setMessage({ type: 'ok', text: audience === 'unpaid' ? 'Nobody has an unpaid order.' : 'Every group has already ordered.' })
-        return
-      }
-      const who = audience === 'unpaid' ? 'group leaders with an unpaid order' : 'group leaders who have not ordered'
-      if (!window.confirm(`Email ${countBody.recipients} ${who}?`)) return
-      const res = await authFetch(`/api/admin/events/${eventId}/pizza/remind`, {
-        method: 'POST',
-        body: JSON.stringify({ audience, message: reminderMessage }),
-      })
-      const body = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        setMessage({ type: 'error', text: body.error || 'Could not send reminders.' })
-        return
-      }
-      setMessage({
-        type: body.failed ? 'error' : 'ok',
-        text: `Sent ${body.sent} reminder${body.sent === 1 ? '' : 's'}${body.failed ? `; ${body.failed} could not be sent` : ''}.`,
-      })
-    } finally {
-      setReminding(null)
-    }
-  }
-
-  const openEditor = (groupId: string, existing?: OrderRow) => {
-    const quantities: Record<string, number> = {}
-    for (const i of existing?.items ?? []) if (i.flavorId) quantities[i.flavorId] = i.quantity
-    setEditor({ groupId, quantities, notes: existing?.notes ?? '', notify: false })
-    setTimeout(() => document.getElementById('pz-editor')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50)
-  }
-
-  const saveEditor = async () => {
-    if (!editor || !orders) return
-    setEditorSaving(true)
-    setMessage(null)
-    try {
-      const res = await authFetch(`/api/admin/events/${eventId}/pizza/orders`, {
-        method: 'POST',
-        body: JSON.stringify({
-          groupRegistrationId: editor.groupId,
-          notes: editor.notes,
-          notify: editor.notify,
-          items: orders.activeFlavors.map((f) => ({ flavorId: f.id, quantity: editor.quantities[f.id] || 0 })),
-        }),
-      })
-      const body = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        setMessage({ type: 'error', text: body.error || 'Could not save the order.' })
-        return
-      }
-      setEditor(null)
-      setMessage({ type: 'ok', text: 'Order saved.' })
-      await loadOrders()
-    } finally {
-      setEditorSaving(false)
     }
   }
 
@@ -596,328 +427,13 @@ export default function PizzaFundraiserAdminPage() {
         </Button>
       </div>
 
-      {/* Orders */}
-      <Card>
-        <CardHeader>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <CardTitle>Orders &amp; reports</CardTitle>
-              <CardDescription>One order per group. Totals leave out cancelled registrations.</CardDescription>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Link href={`/dashboard/admin/events/${eventId}/pizza/print`} target="_blank">
-                <Button variant="outline">
-                  <Printer className="h-4 w-4 mr-2" /> Print sheets
-                </Button>
-              </Link>
-              <select
-                aria-label="Report"
-                value={report}
-                onChange={(e) => setReport(e.target.value)}
-                className="h-10 rounded-md border border-[#D1D5DB] bg-white px-2 text-sm"
-              >
-                <option value="orders">All orders (CSV)</option>
-                <option value="unpaid">Unpaid orders (CSV)</option>
-                <option value="not_ordered">Groups not ordered (CSV)</option>
-                <option value="flavors">Pizzas by flavor (CSV)</option>
-              </select>
-              <Button variant="outline" onClick={downloadCsv}>
-                <Download className="h-4 w-4 mr-2" /> Download
-              </Button>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          {orders && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {[
-                ['Orders', String(orders.totals.orders)],
-                ['Pizzas', String(orders.totals.pizzas)],
-                ['Collected', money(orders.totals.paid)],
-                ['Still owed', money(orders.totals.outstanding)],
-              ].map(([label, value]) => (
-                <div key={label} className="bg-[#F9FAFB] border border-[#E5E7EB] rounded-lg p-3">
-                  <p className="text-xs text-[#6B7280]">{label}</p>
-                  <p className="text-xl font-bold text-[#1E3A5F]">{value}</p>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {orders && orders.byFlavor.length > 0 && (
-            <div>
-              <p className="text-sm font-medium text-[#374151] mb-2">Pizzas to order, by flavor</p>
-              <div className="flex flex-wrap gap-2">
-                {orders.byFlavor.map((b) => (
-                  <Badge key={b.flavorName} variant="outline" className="text-sm">
-                    {b.flavorName}: {b.quantity}
-                  </Badge>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {orders && orders.byMethod.length > 0 && (
-            <div>
-              <p className="text-sm font-medium text-[#374151] mb-2">Where the money is</p>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {orders.byMethod.map((m) => (
-                  <div key={m.method} className="flex items-center justify-between rounded-lg border border-[#E5E7EB] px-3 py-2 text-sm">
-                    <span>
-                      {METHOD_LABEL[m.method]} <span className="text-[#6B7280]">({m.orders})</span>
-                    </span>
-                    <span>
-                      <span className="text-green-700">{money(m.paid)} paid</span>
-                      {m.unpaid > 0 && <span className="text-amber-700"> · {money(m.unpaid)} due</span>}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Reminders */}
-          <div className="rounded-lg border border-[#E5E7EB] p-4 space-y-3">
-            <p className="text-sm font-medium text-[#374151]">Send a reminder email</p>
-            <Textarea
-              rows={2}
-              value={reminderMessage}
-              onChange={(e) => setReminderMessage(e.target.value)}
-              maxLength={1500}
-              placeholder="Optional message to include, e.g. Orders close Friday at noon."
-            />
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                disabled={reminding !== null || !settings.enabled}
-                onClick={() => sendReminders('not_ordered')}
-              >
-                <Mail className="h-4 w-4 mr-2" />
-                {reminding === 'not_ordered' ? 'Working...' : `Groups that haven't ordered${orders ? ` (${orders.notOrdered.length})` : ''}`}
-              </Button>
-              <Button variant="outline" disabled={reminding !== null || !settings.enabled} onClick={() => sendReminders('unpaid')}>
-                <Mail className="h-4 w-4 mr-2" />
-                {reminding === 'unpaid' ? 'Working...' : 'Unpaid orders'}
-              </Button>
-            </div>
-            <p className="text-xs text-[#6B7280]">You will be asked to confirm how many people will be emailed before anything is sent.</p>
-          </div>
-
-          {/* Add / edit an order for a group */}
-          {orders && (
-            <div id="pz-editor" className="rounded-lg border border-[#E5E7EB] p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm font-medium text-[#374151]">Add or change an order for a group</p>
-                {!editor && (
-                  <select
-                    aria-label="Choose a group"
-                    value=""
-                    onChange={(e) => {
-                      const id = e.target.value
-                      if (!id) return
-                      openEditor(id, orders.orders.find((o) => o.groupRegistrationId === id))
-                    }}
-                    className="h-10 rounded-md border border-[#D1D5DB] bg-white px-2 text-sm max-w-xs"
-                  >
-                    <option value="">Choose a group...</option>
-                    {orders.notOrdered.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.groupName} (no order)
-                      </option>
-                    ))}
-                    {orders.orders
-                      .filter((o) => !o.groupCancelled)
-                      .map((o) => (
-                        <option key={o.id} value={o.groupRegistrationId}>
-                          {o.groupName} (edit order)
-                        </option>
-                      ))}
-                  </select>
-                )}
-              </div>
-              {editor && (
-                <div className="space-y-3">
-                  <p className="font-medium text-[#1E3A5F]">
-                    {[...orders.notOrdered, ...orders.orders.map((o) => ({ id: o.groupRegistrationId, groupName: o.groupName }))].find(
-                      (g) => g.id === editor.groupId
-                    )?.groupName}
-                  </p>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {orders.activeFlavors.map((f) => (
-                      <label key={f.id} className="flex items-center justify-between gap-3 rounded-md border border-[#E5E7EB] px-3 py-2 text-sm">
-                        <span>
-                          {f.name} <span className="text-[#6B7280]">{money(f.price)}</span>
-                        </span>
-                        <input
-                          type="number"
-                          min={0}
-                          max={500}
-                          value={editor.quantities[f.id] || 0}
-                          onChange={(e) =>
-                            setEditor({
-                              ...editor,
-                              quantities: { ...editor.quantities, [f.id]: Math.max(0, parseInt(e.target.value, 10) || 0) },
-                            })
-                          }
-                          className="w-20 h-9 text-center border border-[#D1D5DB] rounded-md"
-                        />
-                      </label>
-                    ))}
-                  </div>
-                  <Textarea
-                    rows={2}
-                    value={editor.notes}
-                    onChange={(e) => setEditor({ ...editor, notes: e.target.value })}
-                    placeholder="Note on the order (optional)"
-                  />
-                  <label className="flex items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4 accent-[#1E3A5F]"
-                      checked={editor.notify}
-                      onChange={(e) => setEditor({ ...editor, notify: e.target.checked })}
-                    />
-                    Email the group leader a confirmation
-                  </label>
-                  <div className="flex gap-2">
-                    <Button onClick={saveEditor} disabled={editorSaving} className="bg-[#1E3A5F] hover:bg-[#1E3A5F]/90 text-white">
-                      {editorSaving ? 'Saving...' : 'Save order'}
-                    </Button>
-                    <Button variant="outline" onClick={() => setEditor(null)} disabled={editorSaving}>
-                      Cancel
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Orders table */}
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-2">
-              {(['all', 'unpaid', 'paid'] as OrderFilter[]).map((f) => (
-                <Button
-                  key={f}
-                  size="sm"
-                  variant={filter === f ? 'default' : 'outline'}
-                  className={filter === f ? 'bg-[#1E3A5F] text-white hover:bg-[#1E3A5F]/90' : ''}
-                  onClick={() => setFilter(f)}
-                >
-                  {f === 'all' ? 'All' : f === 'unpaid' ? 'Unpaid' : 'Paid'}
-                </Button>
-              ))}
-              <Input
-                aria-label="Search orders"
-                className="max-w-xs h-9"
-                placeholder="Search group or leader"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </div>
-
-            {(() => {
-              const q = search.trim().toLowerCase()
-              const shown = (orders?.orders ?? []).filter(
-                (o) =>
-                  (filter === 'all' || (filter === 'paid' ? o.paymentStatus === 'paid' : o.paymentStatus !== 'paid')) &&
-                  (!q || `${o.groupName} ${o.leaderName} ${o.leaderEmail}`.toLowerCase().includes(q))
-              )
-              if (shown.length === 0) {
-                return <p className="text-sm text-[#6B7280]">{orders && orders.orders.length > 0 ? 'No orders match.' : 'No orders yet.'}</p>
-              }
-              return (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="text-left text-[#6B7280] border-b border-[#E5E7EB]">
-                        <th className="py-2 pr-3 font-medium">Group</th>
-                        <th className="py-2 pr-3 font-medium">Order</th>
-                        <th className="py-2 pr-3 font-medium">Total</th>
-                        <th className="py-2 pr-3 font-medium">Payment</th>
-                        <th className="py-2 font-medium" />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {shown.map((o) => (
-                        <tr key={o.id} className="border-b border-[#F3F4F6] align-top">
-                          <td className="py-3 pr-3">
-                            <p className="font-medium text-[#111827]">
-                              {o.groupName}
-                              {o.groupCancelled && <span className="ml-2 text-xs text-red-600">(registration cancelled)</span>}
-                            </p>
-                            <p className="text-xs text-[#6B7280]">
-                              {o.leaderName} · {o.leaderEmail}
-                            </p>
-                            {o.notes && <p className="text-xs text-[#374151] mt-1 italic">&ldquo;{o.notes}&rdquo;</p>}
-                          </td>
-                          <td className="py-3 pr-3">
-                            {o.items.map((i) => (
-                              <p key={i.flavorName}>
-                                {i.quantity} × {i.flavorName}
-                              </p>
-                            ))}
-                          </td>
-                          <td className="py-3 pr-3 whitespace-nowrap">
-                            {money(o.totalAmount)}
-                            <p className="text-xs text-[#6B7280]">{o.totalPizzas} pizzas</p>
-                          </td>
-                          <td className="py-3 pr-3">
-                            <Badge className={o.paymentStatus === 'paid' ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800'}>
-                              {o.paymentStatus === 'paid' ? 'Paid' : 'Unpaid'}
-                            </Badge>
-                            <p className="text-xs text-[#6B7280] mt-1">{METHOD_LABEL[o.paymentMethod ?? 'none']}</p>
-                          </td>
-                          <td className="py-3 text-right whitespace-nowrap">
-                            {!o.groupCancelled && (
-                              <Button size="sm" variant="ghost" aria-label="Edit order" onClick={() => openEditor(o.groupRegistrationId, o)}>
-                                <Pencil className="h-4 w-4" />
-                              </Button>
-                            )}
-                            {o.paymentStatus === 'paid' ? (
-                              o.paymentMethod !== 'card' && (
-                                <Button size="sm" variant="outline" onClick={() => patchOrder(o.id, { paymentStatus: 'unpaid' })}>
-                                  Mark unpaid
-                                </Button>
-                              )
-                            ) : (
-                              <Button size="sm" variant="outline" onClick={() => patchOrder(o.id, { paymentStatus: 'paid' })}>
-                                Mark paid
-                              </Button>
-                            )}
-                            <Button size="sm" variant="ghost" aria-label="Delete order" onClick={() => deleteOrder(o)}>
-                              <Trash2 className="h-4 w-4 text-red-600" />
-                            </Button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )
-            })()}
-          </div>
-
-          {/* Groups with no order */}
-          {orders && orders.notOrdered.length > 0 && (
-            <div>
-              <p className="text-sm font-medium text-[#374151] mb-2">Haven&apos;t ordered yet ({orders.notOrdered.length})</p>
-              <div className="divide-y divide-[#F3F4F6] rounded-lg border border-[#E5E7EB]">
-                {orders.notOrdered.map((g) => (
-                  <div key={g.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
-                    <span>
-                      <span className="font-medium text-[#111827]">{g.groupName}</span>
-                      <span className="text-[#6B7280]"> · {g.leaderName} · {g.leaderEmail}</span>
-                    </span>
-                    <Button size="sm" variant="outline" onClick={() => openEditor(g.id)}>
-                      Enter order
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      {/* Orders, reports, reminders and refunds (shared with the Pizza Coordinator portal) */}
+      <PizzaOrdersPanel
+        eventId={eventId}
+        printBase={`/coordinator/pizza/${eventId}`}
+        canRefund
+        refreshKey={ordersRefresh}
+      />
     </div>
   )
 }

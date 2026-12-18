@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { verifyEventAccess } from '@/lib/api-auth'
+import { verifyPizzaAccess } from '@/lib/api-auth'
 import { prisma } from '@/lib/prisma'
 import { netCollected, priceOrder, roundMoney, savePricedOrder } from '@/lib/pizza'
 import { sendPizzaEmail } from '@/lib/pizza-email'
@@ -30,19 +30,27 @@ export async function GET(
 ) {
   try {
     const { eventId } = await params
-    const { error } = await verifyEventAccess(request, eventId, {
-      requireAdmin: true,
-      logPrefix: '[GET Pizza Orders]',
-    })
+    const { error, event } = await verifyPizzaAccess(request, eventId, '[GET Pizza Orders]')
     if (error) return error
 
     const fundraiser = await prisma.pizzaFundraiser.findUnique({
       where: { eventId },
       include: { flavors: { orderBy: { displayOrder: 'asc' } } },
     })
-    const emptyTotals = { orders: 0, pizzas: 0, amount: 0, paid: 0, outstanding: 0 }
+    const emptyTotals = { orders: 0, pizzas: 0, amount: 0, paid: 0, refunded: 0, outstanding: 0, changeRequests: 0 }
     if (!fundraiser) {
-      return NextResponse.json({ orders: [], notOrdered: [], totals: emptyTotals, byFlavor: [], byMethod: [] })
+      return NextResponse.json({
+        enabled: false,
+        eventName: event?.name ?? '',
+        title: 'Pizza Fundraiser',
+        pickupInfo: null,
+        activeFlavors: [],
+        orders: [],
+        notOrdered: [],
+        totals: emptyTotals,
+        byFlavor: [],
+        byMethod: [],
+      })
     }
 
     const [orders, activeGroups] = await Promise.all([
@@ -229,6 +237,8 @@ export async function GET(
     }
 
     return NextResponse.json({
+      enabled: fundraiser.enabled,
+      eventName: event?.name ?? '',
       title: fundraiser.title,
       pickupInfo: fundraiser.pickupInfo,
       activeFlavors: fundraiser.flavors.filter((f) => f.isActive).map((f) => ({
@@ -256,10 +266,7 @@ export async function POST(
 ) {
   try {
     const { eventId } = await params
-    const { error } = await verifyEventAccess(request, eventId, {
-      requireAdmin: true,
-      logPrefix: '[POST Pizza Order]',
-    })
+    const { error } = await verifyPizzaAccess(request, eventId, '[POST Pizza Order]')
     if (error) return error
 
     const body = await request.json()
@@ -276,7 +283,7 @@ export async function POST(
     if (!group) return NextResponse.json({ error: 'Group not found.' }, { status: 404 })
 
     const existing = await prisma.pizzaOrder.findUnique({ where: { groupRegistrationId: group.id } })
-    if (existing?.paymentStatus === 'paid' && existing.paymentMethod === 'card') {
+    if ((existing?.paymentStatus === 'paid' || existing?.paymentStatus === 'refunded') && existing.paymentMethod === 'card') {
       return NextResponse.json(
         { error: 'This order was paid by card, so it cannot be changed here. Refund it in Stripe first.' },
         { status: 400 }

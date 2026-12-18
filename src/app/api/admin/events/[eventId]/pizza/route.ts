@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { verifyEventAccess } from '@/lib/api-auth'
+import { verifyEventAccessWithPermission, verifyPizzaAccess } from '@/lib/api-auth'
 import { prisma } from '@/lib/prisma'
 import { validatePizzaSettings } from '@/lib/pizza'
 
@@ -39,10 +39,7 @@ export async function GET(
 ) {
   try {
     const { eventId } = await params
-    const { error, event } = await verifyEventAccess(request, eventId, {
-      requireAdmin: true,
-      logPrefix: '[GET Pizza]',
-    })
+    const { error, event } = await verifyPizzaAccess(request, eventId, '[GET Pizza]')
     if (error) return error
 
     const fundraiser = await prisma.pizzaFundraiser.findUnique({
@@ -73,8 +70,10 @@ export async function PUT(
 ) {
   try {
     const { eventId } = await params
-    const { error, event, effectiveOrgId } = await verifyEventAccess(request, eventId, {
-      requireAdmin: true,
+    // Changing prices, flavors and payment options takes event-edit rights; the
+    // Pizza Coordinator can run orders but not change the fundraiser itself.
+    const { error, event, effectiveOrgId } = await verifyEventAccessWithPermission(request, eventId, 'events.edit', {
+      friendlyName: 'Editing events',
       logPrefix: '[PUT Pizza]',
     })
     if (error) return error

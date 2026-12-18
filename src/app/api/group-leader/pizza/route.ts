@@ -20,6 +20,9 @@ function serialize(ctx: Exclude<Awaited<ReturnType<typeof loadGroupLeaderPizza>>
   const open = isOrderingOpen(fundraiser)
   const locked = !!order && order.paymentStatus !== 'unpaid'
   return {
+    eventName: ctx.registration.event.name,
+    groupName: ctx.registration.groupName,
+    organizationName: ctx.registration.event.organization.name,
     title: fundraiser.title,
     note: fundraiser.note,
     pickupInfo: fundraiser.pickupInfo,

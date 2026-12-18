@@ -230,3 +230,55 @@ export async function sendPizzaEmail(
     return false
   }
 }
+
+/**
+ * Tell the organizer that a group leader wants their (locked) order changed.
+ * Goes to the event's contact address. Never throws. Returns true if sent.
+ */
+export async function sendPizzaChangeRequestEmail(
+  groupRegistrationId: string,
+  requestMessage: string
+): Promise<boolean> {
+  try {
+    const ctx = await loadPizzaEmailContext(groupRegistrationId)
+    if (!ctx || !ctx.order) return false
+
+    const subject = `Pizza order change requested: ${ctx.groupName}`
+    const html = wrapEmail(
+      `<h1 style="color:#1E3A5F;margin-top:0;">Change requested</h1>
+       <p><strong>${esc(ctx.groupName)}</strong> (${esc(ctx.leaderName)}, ${esc(ctx.leaderEmail)}) asked to change their ${esc(ctx.fundraiser.title)} order for <strong>${esc(ctx.eventName)}</strong>:</p>
+       ${emailInfoBox(esc(requestMessage).replace(/\n/g, '<br>') || '(no message)', 'warning')}
+       <p>Their current order:</p>
+       ${orderTable(ctx.order)}
+       <p>Open the pizza orders for this event and use the pencil on their row to change it. Saving the change clears the request.</p>`,
+      { organizationName: ctx.organizationName, supportEmail: ctx.replyTo }
+    )
+
+    const { error } = await resend.emails.send({
+      from: `ChiRho Events <${process.env.RESEND_FROM_EMAIL || 'notifications@chirhoevents.com'}>`,
+      reply_to: ctx.leaderEmail,
+      to: ctx.replyTo,
+      subject,
+      html,
+    })
+    const log = {
+      organizationId: ctx.organizationId,
+      eventId: ctx.eventId,
+      registrationId: ctx.groupRegistrationId,
+      registrationType: 'group' as const,
+      recipientEmail: ctx.replyTo,
+      emailType: 'pizza_change_request',
+      subject,
+      htmlContent: html,
+    }
+    if (error) {
+      await logEmailFailure(log, error.message || 'Send failed')
+      return false
+    }
+    await logEmail(log)
+    return true
+  } catch (err) {
+    console.error('[Pizza email] change request failed:', err)
+    return false
+  }
+}

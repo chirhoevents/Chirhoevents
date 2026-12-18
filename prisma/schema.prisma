@@ -1122,6 +1122,7 @@ enum UserRole {
   poros_coordinator
   salve_coordinator
   rapha_coordinator
+  pizza_coordinator
   staff
   group_leader
   individual

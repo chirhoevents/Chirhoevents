@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
 import { useAuth } from '@clerk/nextjs'
 import { loadStripe } from '@stripe/stripe-js'
 import { Elements, PaymentElement, useElements, useStripe } from '@stripe/react-stripe-js'
@@ -18,6 +19,7 @@ import {
   Minus,
   Pizza,
   Plus,
+  Receipt,
 } from 'lucide-react'
 
 const stripeKey = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
@@ -32,6 +34,7 @@ interface PizzaData {
   orderDeadline: string | null
   orderingOpen: boolean
   canEdit: boolean
+  changeRequestedAt: string | null
   flavors: { id: string; name: string; price: number }[]
   payment: {
     methods: Method[]
@@ -45,8 +48,9 @@ interface PizzaData {
     totalPizzas: number
     totalAmount: number
     paymentMethod: Method | null
-    paymentStatus: 'unpaid' | 'paid'
+    paymentStatus: 'unpaid' | 'paid' | 'refunded'
     paidAt: string | null
+    refundedAmount: number
     receiptUrl: string | null
     notes: string | null
   } | null
@@ -113,6 +117,8 @@ export default function GroupLeaderPizzaPage() {
   const [paying, setPaying] = useState<Method | null>(null)
   const [checkout, setCheckout] = useState<{ clientSecret: string; amount: number } | null>(null)
   const [dirty, setDirty] = useState(false)
+  const [changeText, setChangeText] = useState('')
+  const [requesting, setRequesting] = useState(false)
 
   const authFetch = useCallback(
     async (url: string, init: RequestInit = {}) => {
@@ -245,6 +251,30 @@ export default function GroupLeaderPizzaPage() {
     }
   }
 
+  const requestChange = async () => {
+    if (!selectedEventId) return
+    setRequesting(true)
+    setMessage(null)
+    try {
+      const res = await authFetch('/api/group-leader/pizza/request-change', {
+        method: 'POST',
+        body: JSON.stringify({ eventId: selectedEventId, message: changeText }),
+      })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setMessage({ type: 'error', text: body.error || 'Could not send your request.' })
+        return
+      }
+      setChangeText('')
+      await load()
+      setMessage({ type: 'ok', text: 'Request sent. The organizer will update your order and let you know.' })
+    } catch {
+      setMessage({ type: 'error', text: 'Network error. Please try again.' })
+    } finally {
+      setRequesting(false)
+    }
+  }
+
   const choosePayment = async (method: Method) => {
     if (!selectedEventId) return
     setPaying(method)
@@ -292,6 +322,7 @@ export default function GroupLeaderPizzaPage() {
 
   const order = data.order
   const paid = order?.paymentStatus === 'paid'
+  const refunded = order?.paymentStatus === 'refunded'
   const savedMatchesForm = !dirty && !!order
   const deadlineText = data.orderDeadline
     ? new Date(data.orderDeadline).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
@@ -431,12 +462,59 @@ export default function GroupLeaderPizzaPage() {
         </Card>
       )}
 
+      {/* Locked order: ask the organizer for a change */}
+      {order && !data.canEdit && (
+        <Card className="p-6 bg-white border-[#D1D5DB]">
+          <h2 className="text-lg font-semibold text-[#1E3A5F] mb-1">Need to change your order?</h2>
+          {data.changeRequestedAt ? (
+            <p className="text-sm text-[#374151]">
+              You asked for a change on {new Date(data.changeRequestedAt).toLocaleDateString()}. The organizer has been
+              told and will update your order. You can send another note below if something else changed.
+            </p>
+          ) : (
+            <p className="text-sm text-[#6B7280]">
+              {paid
+                ? 'This order is paid, so the organizer makes any changes. '
+                : 'Ordering is closed, so the organizer makes any changes. '}
+              Tell them what you need and they will update it for you.
+            </p>
+          )}
+          <Textarea
+            value={changeText}
+            onChange={(e) => setChangeText(e.target.value)}
+            maxLength={1500}
+            placeholder="e.g. Please change 2 cheese to 2 pepperoni."
+            className="mt-3"
+          />
+          <Button
+            onClick={requestChange}
+            disabled={requesting || !changeText.trim()}
+            className="mt-3 bg-[#1E3A5F] hover:bg-[#1E3A5F]/90 text-white"
+          >
+            {requesting ? 'Sending...' : 'Send request'}
+          </Button>
+        </Card>
+      )}
+
       {/* Payment */}
       {order && (
         <Card className="p-6 bg-white border-[#D1D5DB]">
-          <h2 className="text-lg font-semibold text-[#1E3A5F] mb-1">Payment</h2>
+          <div className="flex items-start justify-between gap-3">
+            <h2 className="text-lg font-semibold text-[#1E3A5F] mb-1">Payment</h2>
+            <Link href="/dashboard/group-leader/pizza/receipt" className="inline-flex items-center gap-1.5 text-sm text-[#1E3A5F] underline">
+              <Receipt className="h-4 w-4" /> {paid ? 'Print receipt' : 'Print order summary'}
+            </Link>
+          </div>
 
-          {paid ? (
+          {refunded ? (
+            <div className="flex items-start gap-3 mt-3 bg-gray-50 border border-gray-200 rounded-lg p-4">
+              <AlertCircle className="h-5 w-5 text-gray-500 mt-0.5" />
+              <div>
+                <p className="font-medium text-gray-800">Refunded, {money(order.refundedAmount)}</p>
+                <p className="text-sm text-gray-600">This order was refunded to your card.</p>
+              </div>
+            </div>
+          ) : paid ? (
             <div className="flex items-start gap-3 mt-3 bg-green-50 border border-green-200 rounded-lg p-4">
               <CheckCircle className="h-5 w-5 text-green-600 mt-0.5" />
               <div>
@@ -446,7 +524,7 @@ export default function GroupLeaderPizzaPage() {
                 )}
                 {order.receiptUrl && (
                   <a href={order.receiptUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-green-800 underline">
-                    View receipt
+                    Card receipt
                   </a>
                 )}
               </div>

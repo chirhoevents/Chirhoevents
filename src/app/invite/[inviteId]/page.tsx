@@ -192,6 +192,7 @@ export default function InvitePage() {
       poros_coordinator: 'Poros Coordinator',
       salve_coordinator: 'SALVE Coordinator',
       rapha_coordinator: 'Rapha Coordinator',
+      pizza_coordinator: 'Pizza Coordinator',
       staff: 'Staff / Viewer',
     }
     return roleNames[role] || role

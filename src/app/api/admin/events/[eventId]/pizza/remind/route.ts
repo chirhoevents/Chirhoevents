@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { verifyEventAccess } from '@/lib/api-auth'
+import { verifyPizzaAccess } from '@/lib/api-auth'
 import { prisma } from '@/lib/prisma'
 import { sendPizzaEmail } from '@/lib/pizza-email'
 
@@ -14,10 +14,7 @@ export async function POST(
 ) {
   try {
     const { eventId } = await params
-    const { error } = await verifyEventAccess(request, eventId, {
-      requireAdmin: true,
-      logPrefix: '[POST Pizza Remind]',
-    })
+    const { error } = await verifyPizzaAccess(request, eventId, '[POST Pizza Remind]')
     if (error) return error
 
     const body = await request.json()

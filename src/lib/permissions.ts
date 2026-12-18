@@ -13,6 +13,7 @@ export type UserRole =
   | 'poros_coordinator'
   | 'salve_coordinator'
   | 'rapha_coordinator'
+  | 'pizza_coordinator'
   | 'staff'
   | 'group_leader'
   | 'individual'
@@ -45,6 +46,7 @@ export type Permission =
   | 'poros.access'
   | 'salve.access'
   | 'rapha.access'
+  | 'pizza.access'
   | 'portals.poros.view'
   | 'portals.salve.view'
   | 'portals.rapha.view'
@@ -65,17 +67,19 @@ export const ADMIN_ROLES: UserRole[] = [
   'poros_coordinator',
   'salve_coordinator',
   'rapha_coordinator',
+  'pizza_coordinator',
   'staff'
 ]
 
 // Team roles that only get their own portal, never the admin dashboard or
 // the general admin APIs. Their portal routes check the portal permission.
-export const PORTAL_ONLY_ROLES: UserRole[] = ['salve_coordinator', 'rapha_coordinator']
+export const PORTAL_ONLY_ROLES: UserRole[] = ['salve_coordinator', 'rapha_coordinator', 'pizza_coordinator']
 
 // Where each portal-only role lands instead of the admin dashboard
 export const PORTAL_ONLY_HOME: Partial<Record<UserRole, string>> = {
   salve_coordinator: '/coordinator/salve',
   rapha_coordinator: '/coordinator/rapha',
+  pizza_coordinator: '/coordinator/pizza',
 }
 
 // Define what each role can do
@@ -86,7 +90,7 @@ const rolePermissions: Record<UserRole, Permission[]> = {
     'registrations.view', 'registrations.view_payments', 'registrations.edit', 'registrations.delete',
     'payments.view', 'payments.process', 'payments.refund', 'payments.late_fees',
     'reports.view', 'reports.view_basic', 'reports.view_financial', 'reports.export',
-    'poros.access', 'salve.access', 'rapha.access',
+    'poros.access', 'salve.access', 'rapha.access', 'pizza.access',
     'portals.poros.view', 'portals.salve.view', 'portals.rapha.view',
     'settings.view', 'settings.edit', 'team.manage',
     'forms.view', 'forms.edit'
@@ -98,7 +102,7 @@ const rolePermissions: Record<UserRole, Permission[]> = {
     'registrations.view', 'registrations.view_payments', 'registrations.edit', 'registrations.delete',
     'payments.view', 'payments.process', 'payments.refund', 'payments.late_fees',
     'reports.view', 'reports.view_basic', 'reports.view_financial', 'reports.export',
-    'poros.access', 'salve.access', 'rapha.access',
+    'poros.access', 'salve.access', 'rapha.access', 'pizza.access',
     'portals.poros.view', 'portals.salve.view', 'portals.rapha.view',
     'settings.view', 'settings.edit', 'team.manage',
     'forms.view', 'forms.edit'
@@ -109,6 +113,7 @@ const rolePermissions: Record<UserRole, Permission[]> = {
     'registrations.view', 'registrations.edit', // cannot view payments
     'reports.view', 'reports.view_basic', // cannot view financial
     'poros.access', 'salve.access', // can access housing & check-in
+    'pizza.access', // can run the pizza fundraiser
     'portals.poros.view', 'portals.salve.view', // can view portals
     'forms.view', // can view forms
     'settings.view' // can view settings but not edit
@@ -119,6 +124,7 @@ const rolePermissions: Record<UserRole, Permission[]> = {
     'registrations.view', 'registrations.view_payments', // view with payments
     'payments.view', 'payments.process', 'payments.refund', 'payments.late_fees',
     'reports.view', 'reports.view_basic', 'reports.view_financial', 'reports.export',
+    'pizza.access', // can see and collect on pizza orders
     'settings.view' // can view settings but not edit
   ],
 
@@ -139,6 +145,12 @@ const rolePermissions: Record<UserRole, Permission[]> = {
   rapha_coordinator: [
     'rapha.access', // full Rapha access (medical info, incidents, medical reports)
     'portals.rapha.view', // Rapha portal only, nothing else
+  ],
+
+  // Runs the pizza fundraiser: sees orders, prints pack lists, marks orders paid.
+  // Cannot change prices/settings, issue refunds, or see anything else.
+  pizza_coordinator: [
+    'pizza.access', // pizza portal only, nothing else
   ],
 
   staff: [
@@ -232,6 +244,7 @@ export function getRoleName(role: UserRole): string {
     poros_coordinator: 'Poros Coordinator',
     salve_coordinator: 'SALVE Coordinator',
     rapha_coordinator: 'Rapha Coordinator',
+    pizza_coordinator: 'Pizza Coordinator',
     staff: 'Staff / Viewer',
     group_leader: 'Group Leader',
     individual: 'Individual',
@@ -254,6 +267,7 @@ export function getRoleDescription(role: UserRole): string {
     poros_coordinator: 'Manage housing assignments only',
     salve_coordinator: 'SALVE check-in portal only',
     rapha_coordinator: 'Rapha medical portal only',
+    pizza_coordinator: 'Pizza fundraiser only: see orders, print pack lists, mark orders paid',
     staff: 'View-only access to basic information',
     group_leader: 'Manage their group registration',
     individual: 'View their own registration',

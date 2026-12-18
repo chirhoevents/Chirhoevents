@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import Stripe from 'stripe'
-import { verifyEventAccess } from '@/lib/api-auth'
+import { verifyPizzaAccess } from '@/lib/api-auth'
 import { prisma } from '@/lib/prisma'
 import { sendPizzaEmail } from '@/lib/pizza-email'
 
@@ -16,10 +16,7 @@ export async function PATCH(
 ) {
   try {
     const { eventId, orderId } = await params
-    const { error } = await verifyEventAccess(request, eventId, {
-      requireAdmin: true,
-      logPrefix: '[PATCH Pizza Order]',
-    })
+    const { error } = await verifyPizzaAccess(request, eventId, '[PATCH Pizza Order]')
     if (error) return error
 
     const order = await prisma.pizzaOrder.findFirst({ where: { id: orderId, eventId } })
@@ -44,6 +41,10 @@ export async function PATCH(
       } else {
         data.paidAt = null
       }
+    }
+    if (body.clearChangeRequest === true) {
+      data.changeRequestedAt = null
+      data.changeRequestNote = null
     }
     if (typeof body.adminNotes === 'string') {
       data.adminNotes = body.adminNotes.trim().slice(0, 2000) || null
@@ -74,10 +75,7 @@ export async function DELETE(
 ) {
   try {
     const { eventId, orderId } = await params
-    const { error } = await verifyEventAccess(request, eventId, {
-      requireAdmin: true,
-      logPrefix: '[DELETE Pizza Order]',
-    })
+    const { error } = await verifyPizzaAccess(request, eventId, '[DELETE Pizza Order]')
     if (error) return error
 
     const order = await prisma.pizzaOrder.findFirst({ where: { id: orderId, eventId } })
@@ -87,7 +85,7 @@ export async function DELETE(
     // otherwise the group would lose money with no record of it.
     if (order.paymentStatus === 'paid' && order.paymentMethod === 'card') {
       return NextResponse.json(
-        { error: 'This order was paid by card. Refund it in Stripe first, then mark it unpaid before deleting.' },
+        { error: 'This order was paid by card. Use Refund on the order first, then you can delete it.' },
         { status: 400 }
       )
     }

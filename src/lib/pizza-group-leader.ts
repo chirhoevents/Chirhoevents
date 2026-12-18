@@ -24,7 +24,7 @@ export async function loadGroupLeaderPizza(request: NextRequest, eventId: string
       eventId: true,
       organizationId: true,
       groupLeaderEmail: true,
-      event: { select: { id: true, name: true } },
+      event: { select: { id: true, name: true, organization: { select: { name: true } } } },
     },
   })
   if (!registration) {
