@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useAuth } from '@clerk/nextjs'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -17,6 +17,8 @@ interface RefundModalProps {
   registrationType: 'group' | 'individual' | 'staff' | 'vendor'
   currentBalance: number
   amountPaid: number
+  /** Pre-fills the refund amount (e.g. paid minus a forfeited deposit). */
+  suggestedAmount?: number
   onRefundProcessed?: () => void
 }
 
@@ -27,6 +29,7 @@ export default function RefundModal({
   registrationType,
   currentBalance,
   amountPaid,
+  suggestedAmount,
   onRefundProcessed,
 }: RefundModalProps) {
   const { getToken } = useAuth()
@@ -43,6 +46,12 @@ export default function RefundModal({
       | 'other',
     notes: '',
   })
+
+  useEffect(() => {
+    if (isOpen && suggestedAmount && suggestedAmount > 0) {
+      setFormData(prev => ({ ...prev, refundAmount: suggestedAmount.toFixed(2) }))
+    }
+  }, [isOpen, suggestedAmount])
 
   const handleProcessRefund = async (e: React.FormEvent) => {
     e.preventDefault()
