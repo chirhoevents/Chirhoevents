@@ -112,6 +112,14 @@ interface FinancialData {
     reasons: Record<string, number>
     details: RefundDetail[]
   }
+  pizza?: {
+    orders: number
+    pizzas: number
+    collected: number
+    outstanding: number
+    refunded: number
+    byMethod: { card: number; external: number; payLater: number }
+  }
 }
 
 export default function FinancialReportModal({
@@ -164,6 +172,7 @@ export default function FinancialReportModal({
         creditsOwed: reportData.creditsOwed ?? 0,
         transactions: reportData.transactions ?? [],
         balancesByRegistration: reportData.balancesByRegistration ?? [],
+        pizza: reportData.pizza,
         refunds: {
           ...reportData.refunds,
           details: reportData.refunds?.details ?? [],
@@ -683,6 +692,45 @@ export default function FinancialReportModal({
                 </div>
               )}
             </div>
+
+            {/* Pizza fundraiser: separate from registration revenue */}
+            {data.pizza && data.pizza.orders > 0 && (
+              <div>
+                <h3 className="font-semibold text-[#1E3A5F] mb-3">PIZZA FUNDRAISER</h3>
+                <div className="p-4 bg-amber-50 border border-amber-200 rounded space-y-2 text-sm">
+                  <div className="flex justify-between">
+                    <span>Orders / pizzas:</span>
+                    <span className="font-semibold">
+                      {data.pizza.orders} / {data.pizza.pizzas}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Collected (net of refunds):</span>
+                    <span className="font-semibold text-green-700">{formatCurrency(data.pizza.collected)}</span>
+                  </div>
+                  <div className="flex justify-between text-gray-600">
+                    <span>&nbsp;&nbsp;Card / link / pay later:</span>
+                    <span>
+                      {formatCurrency(data.pizza.byMethod.card)} / {formatCurrency(data.pizza.byMethod.external)} /{' '}
+                      {formatCurrency(data.pizza.byMethod.payLater)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Outstanding:</span>
+                    <span className="font-semibold">{formatCurrency(data.pizza.outstanding)}</span>
+                  </div>
+                  {data.pizza.refunded > 0 && (
+                    <div className="flex justify-between">
+                      <span>Refunded:</span>
+                      <span className="font-semibold text-red-600">-{formatCurrency(data.pizza.refunded)}</span>
+                    </div>
+                  )}
+                  <p className="text-xs text-gray-500 pt-1">
+                    Not included in registration revenue, balances or late fees above.
+                  </p>
+                </div>
+              </div>
+            )}
 
             {/* Refunds */}
             {data.refunds.count > 0 && (

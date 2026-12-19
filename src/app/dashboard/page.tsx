@@ -120,6 +120,7 @@ export default function DashboardRedirect() {
           // Coordinator-only roles go to dedicated standalone pages (simpler, no admin layout)
           'salve_coordinator': '/coordinator/salve',
           'rapha_coordinator': '/coordinator/rapha',
+          'pizza_coordinator': '/coordinator/pizza',
         }
 
         // Org staff of a Lux org: Lux-only orgs open Lux, orgs with both

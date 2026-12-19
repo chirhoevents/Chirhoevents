@@ -36,6 +36,7 @@ const ORG_STAFF_ROLES = [
   'poros_coordinator',
   'salve_coordinator',
   'rapha_coordinator',
+  'pizza_coordinator',
 ] as const
 
 // How long after an event ends we still treat it as the one being asked about.
