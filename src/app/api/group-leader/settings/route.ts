@@ -42,6 +42,7 @@ export async function GET(request: NextRequest) {
         include: {
           event: {
             include: {
+              pizzaFundraiser: { select: { enabled: true } },
               organization: {
                 select: {
                   name: true,
@@ -125,6 +126,7 @@ export async function GET(request: NextRequest) {
       groupName: reg.groupName,
       linkedAt: reg.createdAt,
       eventEnded: hasEventEnded(reg.event),
+      pizzaEnabled: !!reg.event.pizzaFundraiser?.enabled,
       organization: reg.event.organization ? {
         name: reg.event.organization.name,
         logoUrl: reg.event.organization.logoUrl,

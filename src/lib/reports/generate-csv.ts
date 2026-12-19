@@ -216,6 +216,25 @@ export function generateFinancialCSV(reportData: any): string {
     )
   }
 
+  // ── Pizza fundraiser (separate from registration revenue) ───
+  if (reportData.pizza && reportData.pizza.orders > 0) {
+    const pz = reportData.pizza
+    const pizzaRows = [
+      { Metric: 'Orders', Value: String(pz.orders) },
+      { Metric: 'Pizzas', Value: String(pz.pizzas) },
+      { Metric: 'Collected (net of refunds)', Value: dollars(pz.collected) },
+      { Metric: '  by card', Value: dollars(pz.byMethod?.card) },
+      { Metric: '  via payment link', Value: dollars(pz.byMethod?.external) },
+      { Metric: '  pay later (cash/check)', Value: dollars(pz.byMethod?.payLater) },
+      { Metric: 'Outstanding (unpaid)', Value: dollars(pz.outstanding) },
+      { Metric: 'Refunded', Value: dollars(pz.refunded) },
+    ]
+    sections.push(
+      '\n\nPizza Fundraiser (not included in registration revenue)\n' +
+        generateCSV(pizzaRows, ['Metric', 'Value'])
+    )
+  }
+
   // ── Refunds ─────────────────────────────────────────────────
   if (
     Array.isArray(reportData.refunds?.details) &&

@@ -434,3 +434,31 @@ export async function verifyFormsEditAccess(
     logPrefix,
   })
 }
+
+/**
+ * Verify pizza fundraiser access (requires pizza.access). Unlike the other
+ * helpers this does not require a dashboard admin role, so the portal-only
+ * Pizza Coordinator can use it. The organization check is the same: they only
+ * ever reach events in their own organization.
+ */
+export async function verifyPizzaAccess(
+  request: NextRequest,
+  eventId: string,
+  logPrefix: string = '[Pizza]'
+): Promise<VerifyEventAccessResult> {
+  const result = await verifyEventAccess(request, eventId, { requireAdmin: false, logPrefix })
+  if (result.error) return result
+
+  const user = result.user!
+  const allowed =
+    hasPermission(user.role as UserRole, 'pizza.access') || user.permissions?.['pizza.access'] === true
+  if (!allowed) {
+    return {
+      error: createPermissionError(user, 'pizza.access', 'Pizza fundraiser', logPrefix),
+      user: null,
+      event: null,
+      effectiveOrgId: null,
+    }
+  }
+  return result
+}
