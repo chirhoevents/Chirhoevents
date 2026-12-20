@@ -1,14 +1,15 @@
 import type { Metadata } from "next";
 import { ClerkProvider } from '@clerk/nextjs'
 import { Analytics } from '@vercel/analytics/next'
-import { Plus_Jakarta_Sans } from 'next/font/google'
+import localFont from 'next/font/local'
 import "./globals.css";
 
 // Display font for marketing headlines; exposed as a CSS variable so it only
-// applies where `font-display` is used.
-const displayFont = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  weight: ['600', '700', '800'],
+// applies where `font-display` is used. Self-hosted (Plus Jakarta Sans, latin,
+// variable weight) so builds never depend on fetching it from Google Fonts.
+const displayFont = localFont({
+  src: './fonts/PlusJakartaSans-latin-variable.woff2',
+  weight: '600 800',
   variable: '--font-display',
   display: 'swap',
 })
