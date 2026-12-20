@@ -76,6 +76,13 @@ export default async function RegistrationDetailPage({ params }: PageProps) {
       },
     })
 
+    // Coupons this registration used (shown next to the payment summary)
+    const couponRedemptions = await prisma.couponRedemption.findMany({
+      where: { registrationId, registrationType: 'individual' },
+      include: { coupon: { select: { code: true, name: true } } },
+      orderBy: { redeemedAt: 'asc' },
+    })
+
     // Fetch payment history
     const payments = await prisma.payment.findMany({
       where: {
@@ -133,6 +140,12 @@ export default async function RegistrationDetailPage({ params }: PageProps) {
           dayPassOptionPrice: dayPassOption ? Number(dayPassOption.price) : null,
           type: 'individual' as const,
         }}
+        coupons={couponRedemptions.map((r: any) => ({
+          id: r.id,
+          code: r.coupon.code,
+          name: r.coupon.name,
+          discountApplied: Number(r.discountApplied),
+        }))}
         paymentBalance={paymentBalance ? {
           id: paymentBalance.id,
           totalAmountDue: Number(paymentBalance.totalAmountDue),
@@ -179,6 +192,13 @@ export default async function RegistrationDetailPage({ params }: PageProps) {
       },
     })
 
+    // Coupons this registration used (shown next to the payment summary)
+    const couponRedemptions = await prisma.couponRedemption.findMany({
+      where: { registrationId, registrationType: 'group' },
+      include: { coupon: { select: { code: true, name: true } } },
+      orderBy: { redeemedAt: 'asc' },
+    })
+
     // Fetch payment history
     const payments = await prisma.payment.findMany({
       where: {
@@ -221,6 +241,12 @@ export default async function RegistrationDetailPage({ params }: PageProps) {
           participants: serializedParticipants,
           type: 'group' as const,
         }}
+        coupons={couponRedemptions.map((r: any) => ({
+          id: r.id,
+          code: r.coupon.code,
+          name: r.coupon.name,
+          discountApplied: Number(r.discountApplied),
+        }))}
         paymentBalance={paymentBalance ? {
           id: paymentBalance.id,
           totalAmountDue: Number(paymentBalance.totalAmountDue),

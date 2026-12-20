@@ -9,6 +9,32 @@ function participantTypeForReport(participantType: string | null, clergyTitle: s
   return getClergyRoleLabel(participantType, clergyTitle) ?? participantType
 }
 
+// Coupon(s) each registration used and how much they took off, so reports can
+// show a "Coupon Code" and "Coupon Discount" column next to the money fields.
+async function loadCouponSummaries(
+  registrationIds: string[],
+  registrationType: 'group' | 'individual'
+): Promise<Map<string, { couponCode: string; couponDiscount: number }>> {
+  const summaries = new Map<string, { couponCode: string; couponDiscount: number }>()
+  if (registrationIds.length === 0) return summaries
+  const redemptions = await prisma.couponRedemption.findMany({
+    where: { registrationId: { in: registrationIds }, registrationType },
+    include: { coupon: { select: { code: true } } },
+    orderBy: { redeemedAt: 'asc' },
+  })
+  for (const r of redemptions) {
+    const existing = summaries.get(r.registrationId)
+    const discount = Number(r.discountApplied)
+    if (existing) {
+      existing.couponCode = `${existing.couponCode}, ${r.coupon.code}`
+      existing.couponDiscount = Math.round((existing.couponDiscount + discount) * 100) / 100
+    } else {
+      summaries.set(r.registrationId, { couponCode: r.coupon.code, couponDiscount: discount })
+    }
+  }
+  return summaries
+}
+
 // POST execute a custom report without saving as template
 export async function POST(
   request: NextRequest,
@@ -162,6 +188,7 @@ async function executeRegistrationsReport(eventId: string, config: any) {
     where: { registrationId: { in: regIds }, registrationType: 'group' },
   })
   const balanceMap = new Map(balances.map((b: { registrationId: string }) => [b.registrationId, b]))
+  const couponMap = await loadCouponSummaries(regIds, 'group')
 
   // Transform with balance info and counts
   let results = registrations.map((reg: typeof registrations[number]) => {
@@ -213,6 +240,8 @@ async function executeRegistrationsReport(eventId: string, config: any) {
       totalAmountDue: balance ? Number(balance.totalAmountDue) : 0,
       amountPaid: balance ? Number(balance.amountPaid) : 0,
       amountRemaining: balance ? Number(balance.amountRemaining) : 0,
+      couponCode: couponMap.get(reg.id)?.couponCode || '',
+      couponDiscount: couponMap.get(reg.id)?.couponDiscount ?? 0,
       smallGroupRoom,
       allocatedRoomsSummary,
       participants: undefined, // Remove participants array for cleaner output
@@ -444,6 +473,7 @@ async function executeIndividualsReport(eventId: string, config: any) {
     where: { registrationId: { in: indIds }, registrationType: 'individual' },
   })
   const balanceMap = new Map(balances.map((b: { registrationId: string }) => [b.registrationId, b]))
+  const couponMap = await loadCouponSummaries(indIds, 'individual')
 
   let results = individuals.map((ind: typeof individuals[number]) => {
     const balance = balanceMap.get(ind.id) as {
@@ -457,6 +487,8 @@ async function executeIndividualsReport(eventId: string, config: any) {
       paymentStatus: balance?.paymentStatus || 'unpaid',
       totalAmountDue: balance ? Number(balance.totalAmountDue) : 0,
       amountPaid: balance ? Number(balance.amountPaid) : 0,
+      couponCode: couponMap.get(ind.id)?.couponCode || '',
+      couponDiscount: couponMap.get(ind.id)?.couponDiscount ?? 0,
       liabilityForms: undefined,
     }
   })
@@ -663,6 +695,8 @@ async function executeFinancialReport(eventId: string, config: any) {
     }),
   ])
 
+  const groupCoupons = await loadCouponSummaries(groupRegIds, 'group')
+  const indCoupons = await loadCouponSummaries(indRegIds, 'individual')
   const groupMap = new Map(groupRegs.map((g: { id: string }) => [g.id, g]))
   const indMap = new Map(indRegs.map((i: { id: string }) => [i.id, i]))
   const vendorMap = new Map(vendorRegs.map((v: { id: string }) => [v.id, v]))
@@ -738,10 +772,18 @@ async function executeFinancialReport(eventId: string, config: any) {
 
     const balance = balanceMap.get(balanceKey(p.registrationId, p.registrationType))
     const refundAgg = refundAggMap.get(balanceKey(p.registrationId, p.registrationType))
+    const coupon =
+      p.registrationType === 'group'
+        ? groupCoupons.get(p.registrationId)
+        : p.registrationType === 'individual'
+          ? indCoupons.get(p.registrationId)
+          : undefined
 
     return {
       ...p,
       registrationName,
+      couponCode: coupon?.couponCode || '',
+      couponDiscount: coupon?.couponDiscount ?? 0,
       contactEmail,
       amount: Number(p.amount),
       totalAmountDue: balance ? Number(balance.totalAmountDue) : null,
@@ -1268,6 +1310,7 @@ async function executeBalancesReport(eventId: string, config: any) {
     where: { registrationId: { in: groupIds }, registrationType: 'group' },
   })
   const balanceMap = new Map(balances.map((b: { registrationId: string }) => [b.registrationId, b]))
+  const couponMap = await loadCouponSummaries(groupIds, 'group')
 
   type BalanceType = {
     totalAmountDue: number | { toNumber(): number }
@@ -1290,6 +1333,8 @@ async function executeBalancesReport(eventId: string, config: any) {
       totalDue: balance ? Number(balance.totalAmountDue) : 0,
       amountPaid: balance ? Number(balance.amountPaid) : 0,
       amountRemaining: balance ? Number(balance.amountRemaining) : 0,
+      couponCode: couponMap.get(group.id)?.couponCode || '',
+      couponDiscount: couponMap.get(group.id)?.couponDiscount ?? 0,
       paymentStatus: balance?.paymentStatus || 'unpaid',
       lastPaymentDate: balance?.lastPaymentDate,
     }

@@ -26,6 +26,7 @@ import {
   ChevronRight,
   DollarSign,
   AlertTriangle,
+  Tag,
 } from 'lucide-react'
 import { format } from 'date-fns'
 import Link from 'next/link'
@@ -43,6 +44,8 @@ export interface Registration {
   leaderPhone: string
   participantCount: number
   totalAmount: number
+  couponCode?: string | null
+  couponDiscount?: number
   amountPaid: number
   balance: number
   paymentStatus: string
@@ -72,6 +75,7 @@ interface AllRegistrationsTableProps {
   onEditIndividual: (registration: Registration) => void
   onEmail: (registration: Registration) => void
   onApplyLateFee: (registration: Registration) => void
+  onApplyCoupon?: (registration: Registration) => void
   onMarkPayment: (registration: Registration) => void
   onRefund: (registration: Registration) => void
   isLoading: boolean
@@ -80,6 +84,7 @@ interface AllRegistrationsTableProps {
   canProcessPayments?: boolean
   canProcessRefunds?: boolean
   canApplyLateFees?: boolean
+  canApplyCoupons?: boolean
 }
 
 export default function AllRegistrationsTable({
@@ -92,6 +97,7 @@ export default function AllRegistrationsTable({
   onEditIndividual,
   onEmail,
   onApplyLateFee,
+  onApplyCoupon,
   onMarkPayment,
   onRefund,
   isLoading,
@@ -100,6 +106,7 @@ export default function AllRegistrationsTable({
   canProcessPayments = true,
   canProcessRefunds = true,
   canApplyLateFees = true,
+  canApplyCoupons = false,
 }: AllRegistrationsTableProps) {
   const allSelected =
     registrations.length > 0 &&
@@ -313,6 +320,15 @@ export default function AllRegistrationsTable({
                     <>
                       <td className="p-3 text-right font-mono text-sm">
                         {formatCurrency(reg.totalAmount)}
+                        {reg.couponCode && (
+                          <div
+                            className="mt-0.5 flex items-center justify-end gap-1 font-sans text-xs text-green-700"
+                            title={`Coupon ${reg.couponCode}: -${formatCurrency(reg.couponDiscount ?? 0)}`}
+                          >
+                            <Tag className="h-3 w-3" />
+                            {reg.couponCode} (-{formatCurrency(reg.couponDiscount ?? 0)})
+                          </div>
+                        )}
                       </td>
                       <td className="p-3 text-right font-mono text-sm text-green-600">
                         {formatCurrency(reg.amountPaid)}
@@ -374,7 +390,7 @@ export default function AllRegistrationsTable({
                       >
                         <Mail className="h-4 w-4" />
                       </Button>
-                      {(canProcessPayments || canApplyLateFees || canProcessRefunds) && (
+                      {(canProcessPayments || canApplyLateFees || canProcessRefunds || (canApplyCoupons && !!onApplyCoupon)) && (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button size="sm" variant="ghost" title="More Actions">
@@ -398,6 +414,15 @@ export default function AllRegistrationsTable({
                               >
                                 <AlertTriangle className="h-4 w-4 mr-2" />
                                 Apply Late Fee
+                              </DropdownMenuItem>
+                            )}
+                            {canApplyCoupons && onApplyCoupon && (
+                              <DropdownMenuItem
+                                onClick={() => onApplyCoupon(reg)}
+                                className="cursor-pointer"
+                              >
+                                <Tag className="h-4 w-4 mr-2" />
+                                Apply Coupon
                               </DropdownMenuItem>
                             )}
                             {canProcessRefunds && (
