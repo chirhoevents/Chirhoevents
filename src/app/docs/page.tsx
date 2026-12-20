@@ -49,6 +49,8 @@ const docSections = [
       { id: "poros-liability-wording", title: "Setting Up Liability Form Wording" },
       { id: "salve-checkin", title: "Using SALVE for Check-In" },
       { id: "rapha-medical", title: "Using Rapha for Medical Info" },
+      { id: "pizza-fundraiser", title: "Pizza Fundraiser (Order Add-On)" },
+      { id: "pizza-coordinator", title: "Pizza Coordinator: Pack & Pickup" },
       { id: "vendor-leads-admin", title: "Vendor Lead Retrieval" },
       { id: "reports", title: "Generating Reports" },
       { id: "custom-reports", title: "Custom Report Builder" },
@@ -70,6 +72,7 @@ const docSections = [
       { id: "portal-housing", title: "Housing Assignments" },
       { id: "portal-certificates", title: "Managing Certificates" },
       { id: "portal-settings", title: "Portal Settings & Linked Events" },
+      { id: "pizza-order", title: "Ordering Pizza for Your Group" },
       { id: "safe-environment", title: "Safe Environment Requirements" },
       { id: "checkin-process", title: "Check-In Process" },
       { id: "waitlist-group", title: "Joining the Waitlist as a Group" },
@@ -1453,6 +1456,172 @@ const docContent: Record<string, { title: string; content: React.ReactNode }> = 
       </div>
     )
   },
+  "pizza-fundraiser": {
+    title: "Pizza Fundraiser (Order Add-On)",
+    content: (
+      <div className="space-y-4">
+        <p>
+          <strong>Pizza Fundraiser</strong> lets registered groups order pizza for their whole group
+          from the Group Leader Portal. It is an add-on to an event you already have, so only groups
+          registered for that event can order. It works for your own fundraiser or for another
+          school or ministry, because you choose how the money is collected.
+        </p>
+
+        <div className="bg-beige p-4 rounded-lg">
+          <p className="text-sm">
+            <strong>Pizza money stays separate.</strong> Pizza payments are never added to a group&apos;s
+            registration balance, late fees or registration revenue. They show up as their own
+            &quot;Pizza Fundraiser&quot; line in the Financial Report.
+          </p>
+        </div>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Turning It On</h3>
+        <ol className="list-decimal list-inside space-y-4 text-gray-600">
+          <li>
+            <strong>Open the event</strong>
+            <p className="ml-6 mt-1">Go to Events → select your event → <strong>Pizza Fundraiser</strong>.</p>
+          </li>
+          <li>
+            <strong>Fill in the basics</strong>
+            <p className="ml-6 mt-1">
+              Title, a note for groups (for example who the fundraiser supports), pickup or delivery
+              information, and the standard price per pizza.
+            </p>
+          </li>
+          <li>
+            <strong>Add flavors</strong>
+            <p className="ml-6 mt-1">
+              Add flavors such as Cheese and Pepperoni. A flavor can have its own price; leave it blank to
+              use the standard price. Uncheck &quot;Available&quot; to hide a flavor without losing past orders.
+            </p>
+          </li>
+          <li>
+            <strong>Set an order deadline (optional)</strong>
+            <p className="ml-6 mt-1">
+              After the deadline groups can still see their order but cannot change it. The deadline is
+              shown in the event&apos;s time zone.
+            </p>
+          </li>
+          <li>
+            <strong>Choose how groups can pay</strong>
+            <p className="ml-6 mt-1">You can turn on any mix of the options below.</p>
+          </li>
+          <li>
+            <strong>Switch it on and save</strong>
+            <p className="ml-6 mt-1">
+              You need at least one flavor, a price, and one payment option before it can be turned on.
+              Until then you can save a draft.
+            </p>
+          </li>
+        </ol>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Payment Options</h3>
+        <ul className="list-disc list-inside space-y-2 text-gray-600 mt-2">
+          <li><strong>Pay now by card</strong> - the group pays through Stripe on the spot and is marked paid automatically. Your connected Stripe account receives the money.</li>
+          <li><strong>Pay elsewhere (link)</strong> - the group is sent to a link you provide, such as another school&apos;s own payment page. You mark the order paid once you have confirmed it.</li>
+          <li><strong>Pay later (cash or check)</strong> - the group pays you at pickup or by check. You mark the order paid when you receive it.</li>
+        </ul>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Automatic Reminder</h3>
+        <p>
+          If you set a deadline, you can choose to send <strong>one automatic reminder</strong> 1, 2, 3, 5
+          or 7 days before it. Groups that have not ordered are invited to order, and groups with an
+          unpaid order are reminded to pay. Changing the deadline resets the reminder. You can also send
+          reminders yourself at any time from the orders list.
+        </p>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Managing Orders</h3>
+        <p>On the same page, the orders section shows every group&apos;s order with totals for pizzas, money collected, still owed and how many are picked up. You can:</p>
+        <ul className="list-disc list-inside space-y-2 text-gray-600 mt-2">
+          <li><strong>Add or change a group&apos;s order</strong> - for example when a group leader calls to ask for a change. Optionally email them the updated confirmation.</li>
+          <li><strong>Mark paid or unpaid</strong> - for cash, check and outside-link payments. Card payments can&apos;t be marked unpaid; refund them instead.</li>
+          <li><strong>Answer change requests</strong> - once an order is paid or the deadline has passed, group leaders can send you a change request. These are highlighted; edit the order and the request clears.</li>
+          <li><strong>Refund a card payment</strong> - use the Refund button for a full or partial refund. The refund goes back to the card and the pizza total updates.</li>
+          <li><strong>Remind groups</strong> - email groups that have not ordered, or have not paid.</li>
+          <li><strong>Add private notes</strong> to any order.</li>
+        </ul>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Reports</h3>
+        <ul className="list-disc list-inside space-y-2 text-gray-600 mt-2">
+          <li><strong>CSV downloads</strong> - all orders, unpaid orders, groups that have not ordered, and pizzas by flavor.</li>
+          <li><strong>Per group</strong> - each group&apos;s registration page has a Pizza Fundraiser card with its order, payment status and a print link for that group&apos;s slip.</li>
+          <li><strong>Financial Report</strong> - a separate Pizza Fundraiser section shows collected (after refunds), by card / link / pay later, outstanding and refunded.</li>
+        </ul>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Putting Someone in Charge of Pizza</h3>
+        <p>
+          You can give one person access to pizza only. Invite them under Settings → Team and choose the
+          role <strong>Pizza Coordinator</strong>. They never see registrations, payments or other event
+          settings. See <strong>Pizza Coordinator: Pack &amp; Pickup</strong> for what they can do.
+        </p>
+
+        <div className="bg-beige p-4 rounded-lg mt-6">
+          <p className="text-sm">
+            <strong>💡 Pro Tip:</strong> Set the deadline a few days before you place your pizzeria order,
+            then use the &quot;Pizzas by flavor&quot; totals as your order sheet.
+          </p>
+        </div>
+      </div>
+    )
+  },
+  "pizza-coordinator": {
+    title: "Pizza Coordinator: Pack & Pickup",
+    content: (
+      <div className="space-y-4">
+        <p>
+          The <strong>Pizza Coordinator</strong> is a limited role for the person in charge of pizza on
+          event day. They only see the pizza section: no registrations, payments or event settings.
+        </p>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Setting Up the Person</h3>
+        <ol className="list-decimal list-inside space-y-2 text-gray-600">
+          <li>An Organization Admin goes to Settings → Team → Invite Member.</li>
+          <li>Enter their email and choose the role <strong>Pizza Coordinator</strong>.</li>
+          <li>They accept the invitation and sign in. They land on the pizza page automatically.</li>
+        </ol>
+        <p className="text-sm text-gray-600">
+          Organization Admins, Event Managers and Finance Managers can use the same screens too.
+        </p>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Pack &amp; Pickup (No Printing Needed)</h3>
+        <p>
+          Choose the event and tap <strong>Pack &amp; pickup</strong>. It works well on a phone or tablet.
+        </p>
+        <ul className="list-disc list-inside space-y-2 text-gray-600 mt-2">
+          <li><strong>Tabs</strong> - To pack, Ready for pickup, Picked up, and All, each with a count. A progress bar shows how many orders are picked up.</li>
+          <li><strong>Each order</strong> shows the group, leader phone, pizzas by flavor, and whether it is <em>Paid</em> or <em>Owes $X</em>.</li>
+          <li><strong>Packed</strong> - tap it as you fill each group&apos;s boxes. The order moves to Ready for pickup.</li>
+          <li><strong>Picked up</strong> - tap it when the group collects. The time is recorded.</li>
+          <li><strong>Mark $X paid</strong> - for a group paying cash or check at pickup. Orders paid by card show Paid already.</li>
+          <li><strong>Undo</strong> - every step can be undone if you tap the wrong group.</li>
+          <li><strong>Search</strong> - type a group, parish or leader name to find an order fast.</li>
+        </ul>
+        <p className="text-sm text-gray-600">
+          If an order is changed after it was packed, it moves back to &quot;To pack&quot; so the boxes match.
+          Cancelled and fully refunded orders are left out of the list.
+        </p>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Printing Is Optional</h3>
+        <p>If you prefer paper, use <strong>Print pack list</strong>. You can print:</p>
+        <ul className="list-disc list-inside space-y-2 text-gray-600 mt-2">
+          <li><strong>Pack list</strong> - one table with every group, a checkbox, a column per flavor, the total, and what each group owes (or PAID).</li>
+          <li><strong>Group slips</strong> - one slip per group to tape to its boxes.</li>
+          <li><strong>Totals</strong> - pizzas per flavor, for the pizzeria.</li>
+        </ul>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Other Things the Coordinator Can Do</h3>
+        <ul className="list-disc list-inside space-y-2 text-gray-600 mt-2">
+          <li>See all orders and totals, and download the CSV reports</li>
+          <li>Enter or change a group&apos;s order when a leader asks</li>
+          <li>Mark orders paid or unpaid, and send payment reminders</li>
+        </ul>
+        <p className="text-sm text-gray-600">
+          Changing prices, flavors and payment options, and issuing card refunds, stay with your
+          organization admins.
+        </p>
+      </div>
+    )
+  },
   "reports": {
     title: "Generating Reports",
     content: (
@@ -1620,6 +1789,10 @@ const docContent: Record<string, { title: string; content: React.ReactNode }> = 
               <tr>
                 <td className="border p-3 font-semibold">Housing Staff</td>
                 <td className="border p-3">Manage Poros housing assignments, view rosters</td>
+              </tr>
+              <tr>
+                <td className="border p-3 font-semibold">Pizza Coordinator</td>
+                <td className="border p-3">Pizza fundraiser only: see orders, pack and hand out pizzas, mark orders paid. No access to registrations or other settings</td>
               </tr>
               <tr>
                 <td className="border p-3 font-semibold">View Only</td>
@@ -2018,6 +2191,66 @@ const docContent: Record<string, { title: string; content: React.ReactNode }> = 
           <p className="text-sm">
             <strong>Tip:</strong> Keep your phone number up to date. Event organizers may need
             to reach you quickly in the days leading up to the event.
+          </p>
+        </div>
+      </div>
+    )
+  },
+  "pizza-order": {
+    title: "Ordering Pizza for Your Group",
+    content: (
+      <div className="space-y-4">
+        <p>
+          If the event organizer has turned on a pizza fundraiser, you&apos;ll see a <strong>Pizza Orders</strong>
+          {" "}item in the sidebar and a pizza card on your dashboard. You place one order for your whole group.
+        </p>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Placing Your Order</h3>
+        <ol className="list-decimal list-inside space-y-4 text-gray-600">
+          <li>
+            <strong>Open Pizza Orders</strong>
+            <p className="ml-6 mt-1">Read the note, the price, the deadline and the pickup information at the top.</p>
+          </li>
+          <li>
+            <strong>Enter how many of each flavor</strong>
+            <p className="ml-6 mt-1">For example, 20 Pepperoni and 10 Cheese. The total updates as you type.</p>
+          </li>
+          <li>
+            <strong>Add a note (optional)</strong>
+            <p className="ml-6 mt-1">Anything the organizer should know, such as allergies.</p>
+          </li>
+          <li>
+            <strong>Save your order</strong>
+            <p className="ml-6 mt-1">You&apos;ll get a confirmation email.</p>
+          </li>
+          <li>
+            <strong>Choose how to pay</strong>
+            <p className="ml-6 mt-1">
+              Depending on what the organizer allows: pay now by card, pay through a link, or pay later
+              (cash or check at pickup).
+            </p>
+          </li>
+        </ol>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Changing Your Order</h3>
+        <p>
+          Until the deadline you can come back and change quantities as long as the order is unpaid. If the
+          order is already paid or the deadline has passed, use the <strong>Need to change your order?</strong> box to
+          describe the change and tap <strong>Send request</strong>, and the organizer will update it for you. If you change an order you had planned to pay by card, you&apos;ll
+          choose your payment again, so the amount matches.
+        </p>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Receipts</h3>
+        <p>
+          Once you&apos;ve ordered, use <strong>Print order summary</strong> (or <strong>Print receipt</strong> once paid) for a printable page with your order, the
+          total, and its payment status. Card payments also have a <strong>Card receipt</strong> link, and you&apos;ll
+          get an email when the organizer confirms a cash, check or link payment.
+        </p>
+
+        <div className="bg-beige p-4 rounded-lg mt-6">
+          <p className="text-sm">
+            <strong>Good to know:</strong> pizza is separate from your registration balance. Paying for
+            pizza will not change what you owe for the event, and vice versa.
           </p>
         </div>
       </div>
