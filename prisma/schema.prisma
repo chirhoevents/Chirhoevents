@@ -233,6 +233,8 @@ model Event {
   dayPassOptions            DayPassOption[]
   surveys                   Survey[]
   ticketOptions             EventTicketOption[]
+  pizzaFundraiser           PizzaFundraiser?
+  pizzaOrders               PizzaOrder[]
 
   @@index([organizationId], name: "idx_event_org")
   @@index([slug], name: "idx_event_slug")
@@ -631,6 +633,7 @@ model GroupRegistration {
   userPreferences UserPreferences[]
   allocatedRooms Room[]          @relation("RoomsAllocatedToGroup")
   surveyRecipients SurveyRecipient[]
+  pizzaOrder     PizzaOrder?
 
   @@index([eventId], name: "idx_group_event")
   @@index([organizationId], name: "idx_group_org")
@@ -1119,6 +1122,7 @@ enum UserRole {
   poros_coordinator
   salve_coordinator
   rapha_coordinator
+  pizza_coordinator
   staff
   group_leader
   individual
@@ -3685,4 +3689,124 @@ model LuxAuditLog {
   @@index([organizationId, createdAt], name: "idx_lux_audit_org")
   @@index([action, ip, createdAt], name: "idx_lux_audit_action_ip")
   @@map("lux_audit_logs")
+}
+
+
+// ===================================
+// PIZZA FUNDRAISER
+// ===================================
+// An optional add-on an org switches on for an event: group leaders order
+// pizzas for their group from their portal. Kept out of Payment /
+// PaymentBalance on purpose: the money is usually for a fundraiser (often for
+// another school), so it must not mix into the event's registration revenue,
+// balances or late fees.
+
+// One per event. Price, note, pickup info, deadline and payment options.
+model PizzaFundraiser {
+  id                 String   @id @default(uuid()) @db.Uuid
+  eventId            String   @unique @map("event_id") @db.Uuid
+  organizationId     String   @map("organization_id") @db.Uuid
+  enabled            Boolean  @default(false)
+  title              String   @default("Pizza Fundraiser") @db.VarChar(150)
+  // Note from the org shown to group leaders on the order form
+  note               String?  @db.Text
+  // Pickup / delivery details shown to group leaders
+  pickupInfo         String?  @map("pickup_info") @db.Text
+  // Flat price per pizza; a flavor can override it
+  pricePerPizza      Decimal  @default(0) @map("price_per_pizza") @db.Decimal(10, 2)
+  // Orders and edits close at this moment (null = stays open)
+  orderDeadline      DateTime? @map("order_deadline") @db.Timestamptz(6)
+  // Payment options the org offers. Any mix can be on.
+  cardEnabled        Boolean  @default(false) @map("card_enabled")
+  externalPayEnabled Boolean  @default(false) @map("external_pay_enabled")
+  externalPayUrl     String?  @map("external_pay_url") @db.Text
+  externalPayNote    String?  @map("external_pay_note") @db.Text
+  payLaterEnabled    Boolean  @default(true) @map("pay_later_enabled")
+  payLaterNote       String?  @map("pay_later_note") @db.Text
+  // Automatic reminder: this many days before the deadline, email groups that
+  // have not ordered and groups with an unpaid order, once. null = off.
+  autoRemindDaysBefore Int?   @map("auto_remind_days_before")
+  autoReminderSentAt DateTime? @map("auto_reminder_sent_at") @db.Timestamptz(6)
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  event   Event          @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  flavors PizzaFlavor[]
+  orders  PizzaOrder[]
+
+  @@map("pizza_fundraisers")
+}
+
+model PizzaFlavor {
+  id           String   @id @default(uuid()) @db.Uuid
+  fundraiserId String   @map("fundraiser_id") @db.Uuid
+  name         String   @db.VarChar(100)
+  // null = use the fundraiser's pricePerPizza
+  price        Decimal? @db.Decimal(10, 2)
+  displayOrder Int      @default(0) @map("display_order")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  fundraiser PizzaFundraiser @relation(fields: [fundraiserId], references: [id], onDelete: Cascade)
+  items      PizzaOrderItem[]
+
+  @@index([fundraiserId], name: "idx_pizza_flavor_fundraiser")
+  @@map("pizza_flavors")
+}
+
+// One order per group registration, editable until the deadline or payment.
+model PizzaOrder {
+  id                    String   @id @default(uuid()) @db.Uuid
+  fundraiserId          String   @map("fundraiser_id") @db.Uuid
+  eventId               String   @map("event_id") @db.Uuid
+  organizationId        String   @map("organization_id") @db.Uuid
+  groupRegistrationId   String   @unique @map("group_registration_id") @db.Uuid
+  totalPizzas           Int      @default(0) @map("total_pizzas")
+  totalAmount           Decimal  @default(0) @map("total_amount") @db.Decimal(10, 2)
+  // card | external | pay_later (what the group leader chose), null until chosen
+  paymentMethod         String?  @map("payment_method") @db.VarChar(20)
+  // unpaid | paid | refunded (a partial refund stays 'paid' with refundedAmount set)
+  paymentStatus         String   @default("unpaid") @map("payment_status") @db.VarChar(20)
+  paidAt                DateTime? @map("paid_at") @db.Timestamptz(6)
+  refundedAmount        Decimal  @default(0) @map("refunded_amount") @db.Decimal(10, 2)
+  refundedAt            DateTime? @map("refunded_at") @db.Timestamptz(6)
+  // Group leader asked the org to change a locked (paid or closed) order
+  changeRequestedAt     DateTime? @map("change_requested_at") @db.Timestamptz(6)
+  changeRequestNote     String?  @map("change_request_note") @db.Text
+  // Fulfilment: set by the pizza coordinator (pack, then hand over)
+  packedAt              DateTime? @map("packed_at") @db.Timestamptz(6)
+  pickedUpAt            DateTime? @map("picked_up_at") @db.Timestamptz(6)
+  stripePaymentIntentId String?  @map("stripe_payment_intent_id") @db.VarChar(255)
+  receiptUrl            String?  @map("receipt_url") @db.Text
+  // Group leader's note on the order, and the org's private note
+  notes                 String?  @db.Text
+  adminNotes            String?  @map("admin_notes") @db.Text
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  fundraiser        PizzaFundraiser   @relation(fields: [fundraiserId], references: [id], onDelete: Cascade)
+  event             Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  groupRegistration GroupRegistration @relation(fields: [groupRegistrationId], references: [id], onDelete: Cascade)
+  items             PizzaOrderItem[]
+
+  @@index([eventId], name: "idx_pizza_order_event")
+  @@index([fundraiserId], name: "idx_pizza_order_fundraiser")
+  @@map("pizza_orders")
+}
+
+model PizzaOrderItem {
+  id         String   @id @default(uuid()) @db.Uuid
+  orderId    String   @map("order_id") @db.Uuid
+  flavorId   String?  @map("flavor_id") @db.Uuid
+  // Snapshot so past orders stay correct if the org renames or reprices a flavor
+  flavorName String   @map("flavor_name") @db.VarChar(100)
+  unitPrice  Decimal  @map("unit_price") @db.Decimal(10, 2)
+  quantity   Int
+
+  order  PizzaOrder   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  flavor PizzaFlavor? @relation(fields: [flavorId], references: [id], onDelete: SetNull)
+
+  @@index([orderId], name: "idx_pizza_item_order")
+  @@map("pizza_order_items")
 }

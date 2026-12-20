@@ -47,6 +47,7 @@ import {
   Activity,
   User,
   Pencil,
+  Pizza,
 } from 'lucide-react'
 import { format } from 'date-fns'
 import { getRoleName, getRoleDescription, type UserRole, type Permission } from '@/lib/permissions'
@@ -71,6 +72,7 @@ const ROLES = [
   { value: 'poros_coordinator', icon: Home },
   { value: 'salve_coordinator', icon: CheckSquare },
   { value: 'rapha_coordinator', icon: Activity },
+  { value: 'pizza_coordinator', icon: Pizza },
   { value: 'staff', icon: User },
 ]
 

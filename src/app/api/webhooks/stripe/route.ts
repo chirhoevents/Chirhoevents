@@ -14,6 +14,8 @@ import { sendLuxEmail, simpleEventConfirmationEmail } from '@/lib/lux/email'
 import { handleLuxOrderCheckoutCompleted, handleLuxOrderCheckoutExpired } from '@/lib/lux/order-payments'
 import { abandonUnpaidCheckout } from '@/lib/abandoned-checkout'
 import { recordVendorPayment } from '@/lib/vendor-payments'
+import { markPizzaOrderPaidFromStripe } from '@/lib/pizza'
+import { sendPizzaEmail } from '@/lib/pizza-email'
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
   apiVersion: '2024-06-20',
@@ -306,6 +308,36 @@ export async function POST(request: NextRequest) {
     if (!registrationId) {
       console.error('❌ No registrationId in payment intent metadata')
       return NextResponse.json({ error: 'Missing metadata' }, { status: 400 })
+    }
+
+    // Pizza fundraiser payments live on their own order, not on a registration
+    // balance, so they never touch Payment / PaymentBalance.
+    if (registrationType === 'pizza_order') {
+      try {
+        let receiptUrl: string | null = null
+        if (paymentIntent.latest_charge) {
+          try {
+            const charge = await stripe.charges.retrieve(paymentIntent.latest_charge as string)
+            receiptUrl = charge.receipt_url || null
+          } catch {
+            console.error('⚠️ Could not retrieve charge for pizza receipt URL')
+          }
+        }
+        const result = await markPizzaOrderPaidFromStripe({
+          orderId: paymentIntent.metadata?.pizzaOrderId || registrationId,
+          paymentIntentId: paymentIntent.id,
+          amountReceivedCents: paymentIntent.amount_received,
+          receiptUrl,
+        })
+        console.log('🍕 Pizza order payment processed:', result)
+        if (result.ok && !result.alreadyPaid && result.groupRegistrationId) {
+          await sendPizzaEmail('payment_received', result.groupRegistrationId)
+        }
+        return NextResponse.json({ received: true })
+      } catch (error) {
+        console.error('❌ Error processing pizza order payment:', error)
+        return NextResponse.json({ error: 'Processing failed' }, { status: 500 })
+      }
     }
 
     try {

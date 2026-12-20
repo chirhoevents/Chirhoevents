@@ -542,6 +542,12 @@ export function generateTeamInviteEmail({
         <li>Access Rapha portal</li>
       </ul>
     `,
+    pizza_coordinator: `
+      <ul style="margin: 10px 0; padding-left: 25px;">
+        <li>See pizza orders and what each group owes</li>
+        <li>Print pack lists and mark orders paid</li>
+      </ul>
+    `,
     staff: `
       <ul style="margin: 10px 0; padding-left: 25px;">
         <li>View-only access to events</li>
@@ -557,6 +563,7 @@ export function generateTeamInviteEmail({
     poros_coordinator: 'Poros Coordinator',
     salve_coordinator: 'SALVE Coordinator',
     rapha_coordinator: 'Rapha Coordinator',
+    pizza_coordinator: 'Pizza Coordinator',
     staff: 'Staff / Viewer',
   }
 

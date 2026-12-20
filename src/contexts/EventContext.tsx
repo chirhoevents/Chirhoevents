@@ -12,6 +12,8 @@ interface LinkedEvent {
   groupName: string
   // Event is over: the portal is read-only for it
   eventEnded?: boolean
+  // The org turned on the pizza fundraiser for this event
+  pizzaEnabled?: boolean
 }
 
 interface EventContextType {
