@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import Stripe from 'stripe'
-import { Resend } from 'resend'
+import { Resend } from '@/lib/resend'
 import QRCode from 'qrcode'
 import { generateStaffPorosCode } from '@/lib/access-code'
 import { logEmail, logEmailFailure } from '@/lib/email-logger'
@@ -91,8 +91,10 @@ export async function POST(request: NextRequest) {
 
       vendorRegistration = await prisma.vendorRegistration.findFirst({
         where: {
-          vendorCode: vendorCode.toUpperCase(),
-          eventId,
+          vendorCode: String(vendorCode).trim().toUpperCase(),
+          // Use the resolved event id: the emailed link carries the event
+          // slug, and `eventId` here is whatever the page sent (slug or UUID).
+          eventId: event.id,
           status: 'approved',
         },
       })
@@ -161,7 +163,7 @@ export async function POST(request: NextRequest) {
         tshirtSize,
         dietaryRestrictions: dietaryRestrictions || null,
         isVendorStaff: isVendorStaff || false,
-        vendorCode: isVendorStaff ? vendorCode.toUpperCase() : null,
+        vendorCode: isVendorStaff ? String(vendorCode).trim().toUpperCase() : null,
         vendorRegistrationId: vendorRegistration?.id || null,
         pricePaid: totalAmount,
         paymentStatus: totalAmount > 0 ? 'pending' : 'paid',
@@ -322,7 +324,7 @@ export async function POST(request: NextRequest) {
           </tr>
         </table>
         <p style="font-size: 13px; color: #666; text-align: center; margin-top: -8px;">
-          Don't have your Safe Environment certificate handy? You can email a copy to
+          You can upload your Safe Environment certificate on the form. Don't have it handy? Email a copy to
           <a href="mailto:${resolveReplyTo(event.settings, event.organization)}" style="color: #1E3A5F;">${resolveReplyTo(event.settings, event.organization)}</a>
           and we'll upload it for you.
         </p>

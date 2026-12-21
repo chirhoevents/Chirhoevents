@@ -11,12 +11,13 @@ const DEFAULT_PACKET_SETTINGS = {
   includeRoster: true,
   includeHousingAssignments: true,
   includeEmergencyContacts: true,
+  includeTshirtSize: false,
   includeInvoice: false,
 }
 
 // Helper function to check if user can access Salve portal
 async function requireSalveAccess(request: NextRequest, eventId: string) {
-  const overrideUserId = getClerkUserIdFromHeader(request)
+  const overrideUserId = await getClerkUserIdFromHeader(request)
   const user = await getCurrentUser(overrideUserId)
 
   if (!user) {

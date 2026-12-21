@@ -2,22 +2,11 @@ import { NextRequest, NextResponse } from 'next/server'
 import { auth } from '@clerk/nextjs/server'
 import { prisma } from '@/lib/prisma'
 import Stripe from 'stripe'
+import { verifyClerkSessionToken } from '@/lib/jwt-auth-helper'
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
   apiVersion: '2024-06-20',
 })
-
-// Decode JWT payload to extract user ID when cookies aren't available
-function decodeJwtPayload(token: string): { sub?: string } | null {
-  try {
-    const parts = token.split('.')
-    if (parts.length !== 3) return null
-    const payload = Buffer.from(parts[1], 'base64').toString('utf-8')
-    return JSON.parse(payload)
-  } catch {
-    return null
-  }
-}
 
 // Helper to get clerk user ID from auth or JWT token
 async function getClerkUserId(request: NextRequest): Promise<string | null> {
@@ -31,9 +20,9 @@ async function getClerkUserId(request: NextRequest): Promise<string | null> {
   const authHeader = request.headers.get('Authorization')
   if (authHeader?.startsWith('Bearer ')) {
     const token = authHeader.substring(7)
-    const payload = decodeJwtPayload(token)
-    if (payload?.sub) {
-      return payload.sub
+    const verifiedUserId = await verifyClerkSessionToken(token)
+    if (verifiedUserId) {
+      return verifiedUserId
     }
   }
 
@@ -47,16 +36,16 @@ const TIER_PRICES: Record<string, { monthly: string | null; annual: string | nul
   // Current tier names
   chapel: {
     monthly: process.env.STRIPE_PRICE_CHAPEL_MONTHLY || process.env.STRIPE_PRICE_STARTER_MONTHLY || null,
-    annual: null, // Chapel is monthly only
+    annual: process.env.STRIPE_PRICE_CHAPEL_ANNUAL || null,
   },
   // Legacy tier name kept for any orgs whose subscription_tier column is still 'starter'.
   starter: {
     monthly: process.env.STRIPE_PRICE_CHAPEL_MONTHLY || process.env.STRIPE_PRICE_STARTER_MONTHLY || null,
-    annual: null,
+    annual: process.env.STRIPE_PRICE_CHAPEL_ANNUAL || null,
   },
   parish: {
     monthly: process.env.STRIPE_PRICE_PARISH_MONTHLY || null,
-    annual: null, // Parish is monthly only
+    annual: process.env.STRIPE_PRICE_PARISH_ANNUAL || null,
   },
   cathedral: {
     monthly: process.env.STRIPE_PRICE_CATHEDRAL_MONTHLY || null,
@@ -73,7 +62,7 @@ const TIER_PRICES: Record<string, { monthly: string | null; annual: string | nul
   // Legacy tier names (for backward compatibility with existing orgs)
   small_diocese: {
     monthly: process.env.STRIPE_PRICE_PARISH_MONTHLY || null,
-    annual: null,
+    annual: process.env.STRIPE_PRICE_PARISH_ANNUAL || null,
   },
   growing: {
     monthly: process.env.STRIPE_PRICE_CATHEDRAL_MONTHLY || null,

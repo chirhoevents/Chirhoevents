@@ -1,7 +1,7 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
-import { useParams } from 'next/navigation'
+import { useState, useEffect, useRef, useCallback } from 'react'
+import { useParams, usePathname } from 'next/navigation'
 import { useAuth } from '@clerk/nextjs'
 import Link from 'next/link'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -44,6 +44,9 @@ import {
 } from 'lucide-react'
 import { toast } from '@/lib/toast'
 import { openBadgePrintWindow, generatePreviewHTML, previewNaturalSize } from '@/lib/badge-renderer'
+import { getClergyRoleLabel } from '@/lib/clergy-roles'
+import { BadgeSourcePicker, type BadgeSelection } from '@/components/salve/BadgeSourcePicker'
+import { customBadgeToNameTag } from '@/lib/custom-badges'
 
 // A small mock QR-code-looking pattern (data URI) used only for the live preview,
 // so the preview never depends on generating a real QR code for placeholder data.
@@ -96,6 +99,7 @@ interface NameTagTemplate {
   thermalMode: boolean
   showBackPanel: boolean
   backPanelColorMode: 'color' | 'bw'
+  showAllergyBar: boolean
 }
 
 interface GroupData {
@@ -125,6 +129,16 @@ interface NameTagPreview {
     hex: string
   } | null
   qrCode?: string // Base64 data URL of QR code
+  badgeLabel?: string | null
+}
+
+const EMPTY_SELECTION: BadgeSelection = {
+  groupIds: [],
+  individualIds: [],
+  staffIds: [],
+  vendorIds: [],
+  customBadges: [],
+  badgeCount: 0,
 }
 
 const DEFAULT_TEMPLATE: NameTagTemplate = {
@@ -150,12 +164,17 @@ const DEFAULT_TEMPLATE: NameTagTemplate = {
   thermalMode: false,
   showBackPanel: true,
   backPanelColorMode: 'color',
+  showAllergyBar: false,
 }
 
 export default function NameTagDesignerPage() {
   const params = useParams()
   const { getToken } = useAuth()
   const eventId = params.eventId as string
+  // Also served inside the SALVE portal (/portal/salve/[eventId]/...), where
+  // SALVE-only staff can't follow links into the admin dashboard
+  const inPortal = usePathname()?.startsWith('/portal/') ?? false
+  const backHref = inPortal ? `/portal/salve/${eventId}` : `/dashboard/admin/events/${eventId}/salve`
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -163,7 +182,7 @@ export default function NameTagDesignerPage() {
   const [eventName, setEventName] = useState('')
   const [template, setTemplate] = useState<NameTagTemplate>(DEFAULT_TEMPLATE)
   const [groups, setGroups] = useState<GroupData[]>([])
-  const [selectedGroups, setSelectedGroups] = useState<Set<string>>(new Set())
+  const [selection, setSelection] = useState<BadgeSelection>(EMPTY_SELECTION)
   const [isPreviewModalOpen, setIsPreviewModalOpen] = useState(false)
   const [previewData, setPreviewData] = useState<NameTagPreview[]>([])
 
@@ -186,15 +205,15 @@ export default function NameTagDesignerPage() {
       const headers: Record<string, string> = token ? { 'Authorization': `Bearer ${token}` } : {}
 
       const [eventRes, groupsRes, templateRes, scheduleRes] = await Promise.all([
-        fetch(`/api/admin/events/${eventId}`, { headers }),
+        fetch(`/api/admin/events/${eventId}/salve/settings`, { headers }),
         fetch(`/api/admin/events/${eventId}/groups`, { headers }),
         fetch(`/api/admin/events/${eventId}/salve/name-tag-template`, { headers }),
-        fetch(`/api/admin/events/${eventId}/poros/schedule`, { headers }),
+        fetch(`/api/admin/events/${eventId}/salve/schedule`, { headers }),
       ])
 
       if (eventRes.ok) {
         const eventData = await eventRes.json()
-        setEventName(eventData.name || 'Event')
+        setEventName(eventData.eventName || 'Event')
       }
 
       if (groupsRes.ok) {
@@ -220,7 +239,7 @@ export default function NameTagDesignerPage() {
         }
       }
 
-      // Load schedule entries (requires poros.access; silently skip if forbidden)
+      // Load schedule entries (silently skip if forbidden)
       if (scheduleRes.ok) {
         const scheduleData = await scheduleRes.json()
         const entries = scheduleData.schedule || []
@@ -388,56 +407,62 @@ export default function NameTagDesignerPage() {
     }
   }
 
-  function toggleGroup(groupId: string) {
-    setSelectedGroups((prev) => {
-      const next = new Set(prev)
-      if (next.has(groupId)) {
-        next.delete(groupId)
-      } else {
-        next.add(groupId)
+  const getAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
+    const token = await getToken()
+    return token ? { 'Authorization': `Bearer ${token}` } : {}
+  }, [getToken])
+
+  // Builds badge data for everything picked in the Select Badges panel: one
+  // request per group, one per other registration type, and custom badges
+  // built right here. With `limit`, stops once it has that many (preview).
+  async function collectNameTags(limit?: number): Promise<{ nameTags: any[]; schedule: any[] }> {
+    const headers = { 'Content-Type': 'application/json', ...(await getAuthHeaders()) }
+    const nameTags: any[] = []
+    let schedule: any[] = []
+
+    const requests: Record<string, unknown>[] = [
+      ...selection.groupIds.map((groupId) => ({ groupId })),
+      ...(selection.individualIds.length ? [{ registrationType: 'individual', participantIds: selection.individualIds }] : []),
+      ...(selection.staffIds.length ? [{ registrationType: 'staff', participantIds: selection.staffIds }] : []),
+      ...(selection.vendorIds.length ? [{ registrationType: 'vendor', participantIds: selection.vendorIds }] : []),
+    ]
+
+    for (const body of requests) {
+      if (limit && nameTags.length >= limit) break
+      const response = await fetch(`/api/admin/events/${eventId}/salve/generate-name-tags`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ ...body, templateOverride: template }),
+      })
+      if (response.ok) {
+        const data = await response.json()
+        nameTags.push(...data.nameTags)
+        if (data.schedule?.length) schedule = data.schedule
       }
-      return next
-    })
-  }
+    }
 
-  function selectAllGroups() {
-    setSelectedGroups(new Set(groups.map((g) => g.id)))
-  }
+    nameTags.push(...selection.customBadges.map(customBadgeToNameTag))
 
-  function deselectAllGroups() {
-    setSelectedGroups(new Set())
+    // Use the locally-loaded schedule as fallback (no need for a second API round-trip)
+    if (!schedule.length && scheduleEntries.length) schedule = scheduleEntries
+    return { nameTags: limit ? nameTags.slice(0, limit) : nameTags, schedule }
   }
 
   async function handlePreview() {
-    if (selectedGroups.size === 0) {
-      toast.error('Please select at least one group')
+    if (selection.badgeCount === 0) {
+      toast.error('Please select at least one badge')
       return
     }
 
     setGenerating(true)
     try {
-      const token = await getToken()
-      // Fetch a sample of name tags for preview
-      const firstGroupId = Array.from(selectedGroups)[0]
-      const response = await fetch(`/api/admin/events/${eventId}/salve/generate-name-tags`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          groupId: firstGroupId,
-          templateOverride: template,
-        }),
-      })
-
-      if (response.ok) {
-        const data = await response.json()
-        setPreviewData(data.nameTags.slice(0, 6))
-        setIsPreviewModalOpen(true)
-      } else {
+      const { nameTags } = await collectNameTags(6)
+      if (nameTags.length === 0) {
         toast.error('Failed to generate preview')
+        return
       }
+      setPreviewData(nameTags)
+      setIsPreviewModalOpen(true)
     } catch (error) {
       console.error('Preview error:', error)
       toast.error('Failed to generate preview')
@@ -447,39 +472,16 @@ export default function NameTagDesignerPage() {
   }
 
   async function handleGenerateAndPrint() {
-    if (selectedGroups.size === 0) {
-      toast.error('Please select at least one group')
+    if (selection.badgeCount === 0) {
+      toast.error('Please select at least one badge')
       return
     }
 
     setGenerating(true)
     try {
-      const token = await getToken()
-      const allNameTags: any[] = []
-      let lastSchedule: any[] = []
-
-      for (const groupId of Array.from(selectedGroups)) {
-        const response = await fetch(`/api/admin/events/${eventId}/salve/generate-name-tags`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify({ groupId, templateOverride: template }),
-        })
-
-        if (response.ok) {
-          const data = await response.json()
-          allNameTags.push(...data.nameTags)
-          if (data.schedule?.length) lastSchedule = data.schedule
-        }
-      }
-
-      // Also use the locally-loaded schedule as fallback (no need for a second API round-trip)
-      if (!lastSchedule.length && scheduleEntries.length) lastSchedule = scheduleEntries
-
-      toast.success(`Generated ${allNameTags.length} name tags. Opening print dialog...`)
-      openBadgePrintWindow(allNameTags, template, eventName, lastSchedule)
+      const { nameTags, schedule } = await collectNameTags()
+      toast.success(`Generated ${nameTags.length} name tags. Opening print dialog...`)
+      openBadgePrintWindow(nameTags, template, eventName, schedule)
     } catch (error) {
       console.error('Generate error:', error)
       toast.error('Failed to generate name tags')
@@ -489,38 +491,16 @@ export default function NameTagDesignerPage() {
   }
 
   async function handleExportPrePrintRoll() {
-    if (selectedGroups.size === 0) {
-      toast.error('Please select at least one group')
+    if (selection.badgeCount === 0) {
+      toast.error('Please select at least one badge')
       return
     }
 
     setGenerating(true)
     try {
-      const token = await getToken()
-      const allNameTags: any[] = []
-      let lastSchedule: any[] = []
-
-      for (const groupId of Array.from(selectedGroups)) {
-        const response = await fetch(`/api/admin/events/${eventId}/salve/generate-name-tags`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify({ groupId, templateOverride: template }),
-        })
-
-        if (response.ok) {
-          const data = await response.json()
-          allNameTags.push(...data.nameTags)
-          if (data.schedule?.length) lastSchedule = data.schedule
-        }
-      }
-
-      if (!lastSchedule.length && scheduleEntries.length) lastSchedule = scheduleEntries
-
-      toast.success(`Exporting ${allNameTags.length} badges for pre-print roll...`)
-      openBadgePrintWindow(allNameTags, template, eventName, lastSchedule, { cropMarks: true })
+      const { nameTags, schedule } = await collectNameTags()
+      toast.success(`Exporting ${nameTags.length} badges for pre-print roll...`)
+      openBadgePrintWindow(nameTags, template, eventName, schedule, { cropMarks: true })
     } catch (error) {
       console.error('Export error:', error)
       toast.error('Failed to export badges')
@@ -529,10 +509,7 @@ export default function NameTagDesignerPage() {
     }
   }
 
-  const selectedCount = selectedGroups.size
-  const totalParticipants = groups
-    .filter((g) => selectedGroups.has(g.id))
-    .reduce((sum, g) => sum + g.participantCount, 0)
+  const totalParticipants = selection.badgeCount
 
   if (loading) {
     return (
@@ -546,17 +523,19 @@ export default function NameTagDesignerPage() {
     <div className="p-6 max-w-[1600px] mx-auto">
       {/* Header */}
       <div className="mb-6">
-        <div className="flex items-center gap-2 text-sm text-muted-foreground mb-2">
-          <Link href="/dashboard/admin" className="hover:text-navy">Dashboard</Link>
-          <span>/</span>
-          <Link href="/dashboard/admin/events" className="hover:text-navy">Events</Link>
-          <span>/</span>
-          <Link href={`/dashboard/admin/events/${eventId}`} className="hover:text-navy">{eventName}</Link>
-          <span>/</span>
-          <Link href={`/dashboard/admin/events/${eventId}/salve`} className="hover:text-navy">SALVE</Link>
-          <span>/</span>
-          <span className="text-navy font-medium">Name Tags</span>
-        </div>
+        {!inPortal && (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground mb-2">
+            <Link href="/dashboard/admin" className="hover:text-navy">Dashboard</Link>
+            <span>/</span>
+            <Link href="/dashboard/admin/events" className="hover:text-navy">Events</Link>
+            <span>/</span>
+            <Link href={`/dashboard/admin/events/${eventId}`} className="hover:text-navy">{eventName}</Link>
+            <span>/</span>
+            <Link href={`/dashboard/admin/events/${eventId}/salve`} className="hover:text-navy">SALVE</Link>
+            <span>/</span>
+            <span className="text-navy font-medium">Name Tags</span>
+          </div>
+        )}
 
         <div className="flex items-center justify-between">
           <div>
@@ -578,10 +557,10 @@ export default function NameTagDesignerPage() {
               )}
               Save Template
             </Button>
-            <Link href={`/dashboard/admin/events/${eventId}/salve`}>
+            <Link href={backHref}>
               <Button variant="outline">
                 <ArrowLeft className="w-4 h-4 mr-2" />
-                Back to SALVE
+                {inPortal ? 'Back to Check-In' : 'Back to SALVE'}
               </Button>
             </Link>
           </div>
@@ -704,9 +683,11 @@ export default function NameTagDesignerPage() {
                   <div className="space-y-3 p-3 bg-indigo-50 rounded-lg border border-indigo-200">
                     <div className="flex items-center justify-between">
                       <Label className="font-medium text-indigo-800">Back Panel (Schedule)</Label>
-                      <Link href={`/dashboard/admin/events/${eventId}/poros`} className="text-xs text-indigo-600 hover:underline flex items-center gap-1" target="_blank">
-                        Manage schedule <ExternalLink className="w-3 h-3" />
-                      </Link>
+                      {!inPortal && (
+                        <Link href={`/dashboard/admin/events/${eventId}/poros`} className="text-xs text-indigo-600 hover:underline flex items-center gap-1" target="_blank">
+                          Manage schedule <ExternalLink className="w-3 h-3" />
+                        </Link>
+                      )}
                     </div>
                     <div className="text-xs rounded bg-white border border-indigo-100 px-2 py-1.5">
                       {scheduleCount === null ? (
@@ -745,9 +726,10 @@ export default function NameTagDesignerPage() {
                   { id: 'showName', label: 'Name' },
                   { id: 'showGroup', label: 'Group / Parish name' },
                   { id: 'showDiocese', label: 'Diocese' },
-                  { id: 'showParticipantType', label: 'Participant type badge (Youth / Chaperone / Clergy)' },
+                  { id: 'showParticipantType', label: 'Participant type badge (Youth / Chaperone / Priest / Sister ...)' },
                   { id: 'showHousing', label: 'Housing assignment' },
                   { id: 'showMealColor', label: 'Meal color indicator' },
+                  { id: 'showAllergyBar', label: 'Purple "Allergy" bar for anyone whose liability form lists an allergy' },
                   { id: 'showQrCode', label: 'QR code' },
                 ].map(({ id, label }) => (
                   <div key={id} className="flex items-start gap-2">
@@ -760,6 +742,13 @@ export default function NameTagDesignerPage() {
                     <Label htmlFor={id} className="font-normal leading-snug">{label}</Label>
                   </div>
                 ))}
+
+                {template.showAllergyBar && (
+                  <p className="text-xs text-muted-foreground bg-purple-50 rounded p-2 mt-1">
+                    The bar sits on top of the meal color and only says &ldquo;Allergy&rdquo; &mdash; it never prints what the allergy is.
+                    Answers like &ldquo;none&rdquo; or &ldquo;N/A&rdquo; don&rsquo;t count.{template.thermalMode ? ' In thermal mode it prints as a solid black bar.' : ''}
+                  </p>
+                )}
 
                 {template.showMealColor && template.thermalMode && (
                   <p className="text-xs text-muted-foreground bg-gray-50 rounded p-2 mt-1">
@@ -876,6 +865,7 @@ export default function NameTagDesignerPage() {
                 qrCode: MOCK_QR_DATA_URI,
                 walkUp: false,
                 customNote: null,
+                hasAllergy: template.showAllergyBar,
               }
 
               // Renders with the exact same functions used for the real print
@@ -907,63 +897,32 @@ export default function NameTagDesignerPage() {
           </CardContent>
         </Card>
 
-        {/* Group Selection */}
+        {/* Badge Selection */}
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Users className="w-5 h-5" />
-              Select Groups
+              Select Badges
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="flex gap-2 mb-4">
-              <Button variant="outline" size="sm" onClick={selectAllGroups}>
-                Select All
-              </Button>
-              <Button variant="outline" size="sm" onClick={deselectAllGroups}>
-                Deselect All
-              </Button>
-            </div>
-
-            <ScrollArea className="h-[300px]">
-              <div className="space-y-2">
-                {groups.map((group) => (
-                  <label
-                    key={group.id}
-                    className={`flex items-center gap-3 p-2 rounded-lg border cursor-pointer transition-colors ${
-                      selectedGroups.has(group.id)
-                        ? 'bg-navy/5 border-navy'
-                        : 'bg-white border-gray-200 hover:bg-gray-50'
-                    }`}
-                  >
-                    <Checkbox
-                      checked={selectedGroups.has(group.id)}
-                      onCheckedChange={() => toggleGroup(group.id)}
-                    />
-                    <div className="flex-1 min-w-0">
-                      <div className="font-medium truncate">{group.groupName}</div>
-                      {group.diocese && (
-                        <div className="text-xs text-muted-foreground truncate">
-                          {group.diocese}
-                        </div>
-                      )}
-                    </div>
-                    <Badge variant="secondary">{group.participantCount}</Badge>
-                  </label>
-                ))}
-              </div>
-            </ScrollArea>
+            <BadgeSourcePicker
+              eventId={eventId}
+              groups={groups}
+              getAuthHeaders={getAuthHeaders}
+              onChange={setSelection}
+            />
 
             <div className="mt-4 pt-4 border-t">
               <div className="text-sm text-muted-foreground mb-4">
-                <strong>{selectedCount}</strong> groups selected ({totalParticipants} name tags)
+                <strong>{totalParticipants}</strong> name tags selected
               </div>
 
               <div className="space-y-2">
                 <Button
                   className="w-full"
                   onClick={handlePreview}
-                  disabled={generating || selectedCount === 0}
+                  disabled={generating || totalParticipants === 0}
                   variant="outline"
                 >
                   {generating ? (
@@ -977,7 +936,7 @@ export default function NameTagDesignerPage() {
                 <Button
                   className="w-full"
                   onClick={handleGenerateAndPrint}
-                  disabled={generating || selectedCount === 0}
+                  disabled={generating || totalParticipants === 0}
                 >
                   {generating ? (
                     <Loader2 className="w-4 h-4 mr-2 animate-spin" />
@@ -992,7 +951,7 @@ export default function NameTagDesignerPage() {
                     className="w-full"
                     variant="outline"
                     onClick={handleExportPrePrintRoll}
-                    disabled={generating || selectedCount === 0}
+                    disabled={generating || totalParticipants === 0}
                   >
                     {generating ? (
                       <Loader2 className="w-4 h-4 mr-2 animate-spin" />
@@ -1066,7 +1025,7 @@ export default function NameTagDesignerPage() {
                       className="text-white text-xs px-2 py-0.5 rounded mt-2"
                       style={{ backgroundColor: template.accentColor }}
                     >
-                      {tag.isClergy ? 'Clergy' : tag.isChaperone ? 'Chaperone' : 'Youth'}
+                      {tag.badgeLabel || getClergyRoleLabel(tag.participantType, null) || (tag.isClergy ? 'Clergy' : tag.isChaperone ? 'Chaperone' : 'Youth')}
                     </span>
                   )}
                 </div>

@@ -19,6 +19,8 @@ import {
   ChevronDown,
   RefreshCw,
   Home,
+  ScrollText,
+  Pizza,
 } from 'lucide-react'
 import {
   Select,
@@ -252,7 +254,11 @@ function GroupLeaderLayoutContent({
     { name: 'Liability Forms', href: '/dashboard/group-leader/forms', icon: FileText },
     { name: 'Participants', href: '/dashboard/group-leader/participants', icon: Users },
     { name: 'Certificates', href: '/dashboard/group-leader/certificates', icon: Shield },
+    { name: 'Letters of Good Standing', href: '/dashboard/group-leader/letters', icon: ScrollText },
     { name: 'Housing', href: '/dashboard/group-leader/housing', icon: Home },
+    ...(currentEvent?.pizzaEnabled
+      ? [{ name: 'Pizza Orders', href: '/dashboard/group-leader/pizza', icon: Pizza }]
+      : []),
     { name: 'Settings', href: '/dashboard/group-leader/settings', icon: Settings },
   ]
 
@@ -520,6 +526,16 @@ function GroupLeaderLayoutContent({
 
         {/* Page content */}
         <main className="p-4 lg:p-8">
+          {currentEvent?.eventEnded && (
+            <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+              <p className="font-semibold">This event has ended</p>
+              <p className="mt-1">
+                Your portal is now read-only for {currentEvent.eventName}. You can still view your registration,
+                liability forms and payment receipts, and pay any remaining balance. Contact the event organizer
+                if anything needs to change.
+              </p>
+            </div>
+          )}
           {children}
         </main>
       </div>

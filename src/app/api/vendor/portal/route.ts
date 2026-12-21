@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { resolveReplyTo } from '@/lib/email-reply-to'
 
 export async function GET(request: NextRequest) {
   try {
@@ -21,6 +22,8 @@ export async function GET(request: NextRequest) {
             slug: true,
             startDate: true,
             endDate: true,
+            settings: { select: { contactEmail: true } },
+            organization: { select: { contactEmail: true } },
           },
         },
         boothStaff: {
@@ -43,6 +46,11 @@ export async function GET(request: NextRequest) {
       },
     })
 
+    // Only the vendor contact (portal access code) is the "owner"; the shared
+    // booth staff code gets the legacy read-only view and never the private
+    // liability form code.
+    const isOwner = !!vendor
+
     // If not found by accessCode, try vendorCode
     if (!vendor) {
       vendor = await prisma.vendorRegistration.findUnique({
@@ -55,6 +63,8 @@ export async function GET(request: NextRequest) {
               slug: true,
               startDate: true,
               endDate: true,
+              settings: { select: { contactEmail: true } },
+              organization: { select: { contactEmail: true } },
             },
           },
           boothStaff: {
@@ -124,6 +134,8 @@ export async function GET(request: NextRequest) {
         balance,
         paidAt: vendor.paidAt,
         vendorCode: vendor.vendorCode,
+        porosAccessCode: isOwner ? vendor.porosAccessCode : null,
+        liabilityFormCompleted: !!vendor.liabilityFormId,
         createdAt: vendor.createdAt,
       },
       event: {
@@ -131,6 +143,7 @@ export async function GET(request: NextRequest) {
         name: vendor.event.name,
         slug: vendor.event.slug,
         dates: eventDates,
+        organizerEmail: resolveReplyTo(vendor.event.settings, vendor.event.organization),
       },
       boothStaff: vendor.boothStaff.map(staff => ({
         id: staff.id,

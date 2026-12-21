@@ -13,6 +13,7 @@ import MedicalReportModal from '@/components/admin/reports/MedicalReportModal'
 import CertificatesReportModal from '@/components/admin/reports/CertificatesReportModal'
 import ChaperoneReportModal from '@/components/admin/reports/ChaperoneReportModal'
 import VendorReportModal from '@/components/admin/reports/VendorReportModal'
+import TShirtReportModal from '@/components/admin/reports/TShirtReportModal'
 import StaffReportModal from '@/components/admin/reports/StaffReportModal'
 import { CustomReportBuilder } from '@/components/admin/reports/CustomReportBuilder'
 import { usePermissions } from '@/hooks/usePermissions'
@@ -31,7 +32,7 @@ interface ReportsClientProps {
 export default function ReportsClient({
   eventId,
   eventName,
-  organizationId,
+  organizationId: _organizationId,
   startDate,
   endDate,
   groupRegistrationEnabled = true,
@@ -263,6 +264,13 @@ export default function ReportsClient({
         />
 
         <ReportCard
+          title="T-Shirt Report"
+          reportType="tshirts"
+          eventId={eventId}
+          onViewReport={() => setActiveModal('tshirts')}
+        />
+
+        <ReportCard
           title="Staff Report"
           reportType="staff"
           eventId={eventId}
@@ -345,6 +353,13 @@ export default function ReportsClient({
         eventName={eventName}
       />
 
+      <TShirtReportModal
+        isOpen={activeModal === 'tshirts'}
+        onClose={() => setActiveModal(null)}
+        eventId={eventId}
+        eventName={eventName}
+      />
+
       <StaffReportModal
         isOpen={activeModal === 'staff'}
         onClose={() => setActiveModal(null)}
@@ -358,7 +373,6 @@ export default function ReportsClient({
         onClose={() => setShowCustomBuilder(false)}
         eventId={eventId}
         eventName={eventName}
-        organizationId={organizationId}
         groupRegistrationEnabled={groupRegistrationEnabled}
         individualRegistrationEnabled={individualRegistrationEnabled}
       />
@@ -369,7 +383,6 @@ export default function ReportsClient({
         onClose={() => setShowGroupDetailBuilder(false)}
         eventId={eventId}
         eventName={eventName}
-        organizationId={organizationId}
         groupRegistrationEnabled={groupRegistrationEnabled}
         individualRegistrationEnabled={individualRegistrationEnabled}
         initialDataSource="group-detail"

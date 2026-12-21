@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getEffectiveOrgId } from '@/lib/get-effective-org'
 import { getClerkUserIdFromRequest } from '@/lib/jwt-auth-helper'
+import { blockedEventModuleMessage, EVENT_MODULE_SETTINGS_SELECT } from '@/lib/event-module-guard'
 
 // List of all valid settings fields that can be updated
 const VALID_SETTINGS_FIELDS = [
@@ -93,6 +94,8 @@ const VALID_SETTINGS_FIELDS = [
   'letterOfGoodStandingContactEmail',
   'letterOfGoodStandingInstructions',
   'letterOfGoodStandingRequiredFor',
+  // Safe-environment youth-per-chaperone ratio
+  'chaperoneRatio',
 ]
 
 export async function PATCH(
@@ -146,6 +149,24 @@ export async function PATCH(
 
     if (Object.keys(updateData).length === 0) {
       return NextResponse.json({ error: 'No valid fields to update' }, { status: 400 })
+    }
+
+    if ('chaperoneRatio' in updateData) {
+      const ratio = Number(updateData.chaperoneRatio)
+      if (!Number.isInteger(ratio) || ratio < 1 || ratio > 100) {
+        return NextResponse.json({ error: 'Chaperone ratio must be a whole number from 1 to 100' }, { status: 400 })
+      }
+      updateData.chaperoneRatio = ratio
+    }
+
+    // Poros / SALVE / Rapha can only be turned on if the org's plan includes them
+    const currentSettings = await prisma.eventSettings.findUnique({
+      where: { eventId },
+      select: EVENT_MODULE_SETTINGS_SELECT,
+    })
+    const moduleError = await blockedEventModuleMessage(organizationId, updateData, currentSettings)
+    if (moduleError) {
+      return NextResponse.json({ error: moduleError, moduleNotInPlan: true }, { status: 403 })
     }
 
     // Update or create event settings

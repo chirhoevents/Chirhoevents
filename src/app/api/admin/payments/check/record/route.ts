@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import Stripe from 'stripe'
-import { Resend } from 'resend'
+import { Resend } from '@/lib/resend'
 import { resolveReplyTo } from '@/lib/email-reply-to'
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
@@ -238,7 +238,7 @@ export async function POST(request: NextRequest) {
                       ${paymentStatus === 'received' && dateReceived ? `
                         <div class="payment-detail">
                           <span class="label">Date Received:</span>
-                          <span class="value">${new Date(dateReceived).toLocaleDateString()}</span>
+                          <span class="value">${new Date(dateReceived).toLocaleDateString('en-US', { timeZone: 'UTC' })}</span>
                         </div>
                       ` : ''}
                       ${payerName ? `

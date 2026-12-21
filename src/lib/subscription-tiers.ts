@@ -18,13 +18,18 @@ export interface SubscriptionTier {
   monthlyPrice: number;
   annualPrice: number | null; // null if no annual option
   setupFee: number | null; // null = custom (Basilica)
-  setupFeeLabel: 'Basic Access Fee' | 'Setup Fee' | 'Custom';
-  isSelfServe: boolean; // true = no onboarding call included
+  setupFeeLabel: 'Setup Fee' | 'Custom';
+  isSelfServe: boolean; // true = no onboarding call (we still set up the account and branding)
   includesSetupCall: boolean; // true = includes 1-hour setup phone call
-  eventsPerYear: number | null; // null = unlimited
+  eventsPerYear: number | null; // null = unlimited (full Events portal events)
   maxPeoplePerYear: number | null; // null = unlimited
+  // Lux simple events per subscription year (null = unlimited). Faith
+  // formation programs are never counted against this.
+  luxSimpleEventsPerYear: number | null;
   storageGb: number;
   features: {
+    lux: boolean; // Lux: simple events + faith formation
+    events: boolean; // Full Events portal (group registration, housing, staff/vendors...)
     poros: boolean; // Housing management
     salve: boolean; // Check-in system
     rapha: boolean; // Medical/health module
@@ -42,17 +47,20 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTierKey, SubscriptionTier> =
   chapel: {
     key: 'chapel',
     name: 'Chapel',
-    description: 'Self-serve access for small parishes running a single event each year',
+    description: 'Lux for small parishes: simple events, sign-ups and faith formation registration',
     monthlyPrice: 39,
-    annualPrice: null, // Monthly only
+    annualPrice: 390, // 2 months free vs. monthly ($39 x 10)
     setupFee: 50,
-    setupFeeLabel: 'Basic Access Fee',
+    setupFeeLabel: 'Setup Fee',
     isSelfServe: true,
     includesSetupCall: false,
     eventsPerYear: 1,
-    maxPeoplePerYear: 500,
+    maxPeoplePerYear: null,
+    luxSimpleEventsPerYear: 5,
     storageGb: 5,
     features: {
+      lux: true,
+      events: false,
       poros: false,
       salve: false,
       rapha: false,
@@ -61,22 +69,25 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTierKey, SubscriptionTier> =
       dedicatedManager: false,
       apiAccess: false,
     },
-    billingOptions: ['monthly'],
+    billingOptions: ['monthly', 'annual'],
   },
   parish: {
     key: 'parish',
     name: 'Parish',
-    description: 'Self-serve access for parishes running a handful of events each year',
+    description: 'Lux for active parishes: more simple events, sign-ups and faith formation registration',
     monthlyPrice: 59,
-    annualPrice: null, // Monthly only
+    annualPrice: 590, // 2 months free vs. monthly ($59 x 10)
     setupFee: 50,
-    setupFeeLabel: 'Basic Access Fee',
+    setupFeeLabel: 'Setup Fee',
     isSelfServe: true,
     includesSetupCall: false,
     eventsPerYear: 3,
-    maxPeoplePerYear: 750,
+    maxPeoplePerYear: null,
+    luxSimpleEventsPerYear: 10,
     storageGb: 10,
     features: {
+      lux: true,
+      events: false,
       poros: false,
       salve: false,
       rapha: false,
@@ -85,7 +96,7 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTierKey, SubscriptionTier> =
       dedicatedManager: false,
       apiAccess: false,
     },
-    billingOptions: ['monthly'],
+    billingOptions: ['monthly', 'annual'],
   },
   cathedral: {
     key: 'cathedral',
@@ -99,8 +110,11 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTierKey, SubscriptionTier> =
     includesSetupCall: true,
     eventsPerYear: 5,
     maxPeoplePerYear: 1250,
+    luxSimpleEventsPerYear: null,
     storageGb: 25,
     features: {
+      lux: false,
+      events: true,
       poros: true,
       salve: true,
       rapha: true,
@@ -124,8 +138,11 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTierKey, SubscriptionTier> =
     includesSetupCall: true,
     eventsPerYear: 10,
     maxPeoplePerYear: 3000,
+    luxSimpleEventsPerYear: null,
     storageGb: 100,
     features: {
+      lux: false,
+      events: true,
       poros: true,
       salve: true,
       rapha: true,
@@ -140,7 +157,7 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTierKey, SubscriptionTier> =
     key: 'basilica',
     name: 'Basilica',
     description: 'Fully custom enterprise solution for large organizations',
-    monthlyPrice: 5000, // Starting annual price shown as monthly equivalent
+    monthlyPrice: 417, // Monthly equivalent of the $5,000/year starting price (billed annually only)
     annualPrice: 5000, // Starting at $5,000/year - custom pricing
     setupFee: null, // Custom
     setupFeeLabel: 'Custom',
@@ -148,8 +165,11 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTierKey, SubscriptionTier> =
     includesSetupCall: true,
     eventsPerYear: null, // Unlimited
     maxPeoplePerYear: null, // Custom
+    luxSimpleEventsPerYear: null,
     storageGb: 500,
     features: {
+      lux: false,
+      events: true,
       poros: true,
       salve: true,
       rapha: true,
@@ -173,8 +193,11 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTierKey, SubscriptionTier> =
     includesSetupCall: false,
     eventsPerYear: 1,
     maxPeoplePerYear: 100,
+    luxSimpleEventsPerYear: null,
     storageGb: 1,
     features: {
+      lux: true,
+      events: true,
       poros: true,
       salve: true,
       rapha: true,
@@ -253,10 +276,15 @@ export function tierHasRapha(tierKey: string): boolean {
   return tierHasFeature(tierKey, 'rapha');
 }
 
+// Add-on modules switched on per event
 export type ModuleKey = 'poros' | 'salve' | 'rapha';
-export type ModuleAccess = Record<ModuleKey, boolean>;
+// Which dashboards the org has: Lux and/or the full Events portal
+export type ProductKey = 'lux' | 'events';
+export type ModuleAccess = Record<ModuleKey | ProductKey, boolean>;
 
-const MODULE_KEYS: ModuleKey[] = ['poros', 'salve', 'rapha'];
+export const MODULE_KEYS: ModuleKey[] = ['poros', 'salve', 'rapha'];
+export const PRODUCT_KEYS: ProductKey[] = ['lux', 'events'];
+const ALL_ACCESS_KEYS: Array<ModuleKey | ProductKey> = [...PRODUCT_KEYS, ...MODULE_KEYS];
 
 /**
  * Resolve the effective module access for an org.
@@ -276,6 +304,9 @@ export function resolveModuleAccess(
 ): ModuleAccess {
   const tier = getTier(tierKey);
   const tierDefaults: ModuleAccess = {
+    lux: tier?.features.lux ?? false,
+    // Unknown tiers keep the Events portal so nobody is locked out
+    events: tier?.features.events ?? true,
     poros: tier?.features.poros ?? false,
     salve: tier?.features.salve ?? false,
     rapha: tier?.features.rapha ?? false,
@@ -287,12 +318,78 @@ export function resolveModuleAccess(
 
   const overrides = modulesEnabled as Record<string, unknown>;
   const result = { ...tierDefaults };
-  for (const key of MODULE_KEYS) {
+  for (const key of ALL_ACCESS_KEYS) {
     if (typeof overrides[key] === 'boolean') {
       result[key] = overrides[key] as boolean;
     }
   }
   return result;
+}
+
+export const MODULE_LABELS: Record<ModuleKey, string> = {
+  poros: 'Poros Portal',
+  salve: 'SALVE Check-In',
+  rapha: 'Rapha Medical',
+};
+
+export const PRODUCT_LABELS: Record<ProductKey, string> = {
+  lux: 'Lux (simple events & faith formation)',
+  events: 'Full Events portal',
+};
+
+/**
+ * Keep only recognized module/product switches with boolean values, for
+ * saving master-admin overrides to Organization.modulesEnabled.
+ */
+export function sanitizeModuleOverrides(input: unknown): Record<string, boolean> {
+  if (!input || typeof input !== 'object') return {};
+  const overrides = input as Record<string, unknown>;
+  const cleaned: Record<string, boolean> = {};
+  for (const key of ALL_ACCESS_KEYS) {
+    if (typeof overrides[key] === 'boolean') cleaned[key] = overrides[key] as boolean;
+  }
+  return cleaned;
+}
+
+/**
+ * Lux simple events allowed per subscription year for an org: the per-org
+ * override in luxSettings.limits.simpleEventsPerYear when the master admin
+ * set one (null = unlimited), otherwise the plan's number.
+ */
+export function luxSimpleEventLimit(luxSettings: unknown, tierKey: string): number | null {
+  const limits = (luxSettings && typeof luxSettings === 'object'
+    ? (luxSettings as Record<string, unknown>).limits
+    : undefined) as Record<string, unknown> | undefined;
+  if (limits && 'simpleEventsPerYear' in limits) {
+    const value = limits.simpleEventsPerYear;
+    if (value === null) return null;
+    if (typeof value === 'number' && value >= 0) return value;
+  }
+  return getTier(tierKey)?.luxSimpleEventsPerYear ?? null;
+}
+
+/**
+ * Names of the public tiers that include a module by default, cheapest first.
+ */
+export function tiersIncludingModule(module: ModuleKey): string[] {
+  return getPublicTiers()
+    .filter(tier => tier.features[module])
+    .map(tier => tier.name);
+}
+
+/**
+ * Message shown when an org tries to turn on a module its plan doesn't include.
+ */
+export function moduleNotInPlanMessage(module: ModuleKey, tierKey: string): string {
+  // The plan includes it but it was switched off for this org (master admin override)
+  if (tierHasFeature(tierKey, module)) {
+    return `${MODULE_LABELS[module]} isn't turned on for your organization. Contact support to turn it on.`;
+  }
+  const tiers = tiersIncludingModule(module);
+  const available = tiers.length > 1
+    ? `${tiers.slice(0, -1).join(', ')} and ${tiers[tiers.length - 1]}`
+    : tiers[0];
+  return `${MODULE_LABELS[module]} isn't included in the ${getTierDisplayName(tierKey)} plan. It's available on the ${available} plans.`;
 }
 
 /**
@@ -350,11 +447,11 @@ export function migrateOldTierKey(oldKey: string): SubscriptionTierKey {
 export const STRIPE_PRICE_ENV_VARS: Record<SubscriptionTierKey, { monthly: string | null; annual: string | null }> = {
   chapel: {
     monthly: 'STRIPE_PRICE_CHAPEL_MONTHLY',
-    annual: null, // No annual option
+    annual: 'STRIPE_PRICE_CHAPEL_ANNUAL',
   },
   parish: {
     monthly: 'STRIPE_PRICE_PARISH_MONTHLY',
-    annual: null, // No annual option
+    annual: 'STRIPE_PRICE_PARISH_ANNUAL',
   },
   cathedral: {
     monthly: 'STRIPE_PRICE_CATHEDRAL_MONTHLY',
@@ -386,38 +483,6 @@ export function getSuggestedTierByEvents(eventsPerYear: number): SubscriptionTie
 }
 
 /**
- * Implementation & consulting packages (separate from tier subscriptions)
- */
-export const CONSULTING_PACKAGES = [
-  {
-    key: 'self_serve',
-    name: 'Self-Serve',
-    price: 0,
-    priceLabel: 'Free',
-    description: 'Required for Chapel tier. Documentation and video walkthroughs only — no live support.',
-  },
-  {
-    key: 'guided_setup',
-    name: 'Guided Setup',
-    price: 199,
-    priceLabel: '$199',
-    description: 'One onboarding call + we configure your first event',
-  },
-  {
-    key: 'full_implementation',
-    name: 'Full Implementation',
-    price: 499,
-    priceLabel: '$499',
-    description: 'We build everything, train your team, and provide go-live support',
-  },
-] as const;
-
-/**
- * Hourly consulting rate (1-hour minimum)
- */
-export const CONSULTING_HOURLY_RATE = 75;
-
-/**
  * Platform fees configuration.
  *
  * Note: per-tier setup/access fees are defined on each tier (see SUBSCRIPTION_TIERS).
@@ -425,7 +490,7 @@ export const CONSULTING_HOURLY_RATE = 75;
  */
 export const PLATFORM_FEES = {
   setupFee: 250, // Legacy fallback; per-tier setupFee lives on SubscriptionTier
-  reactivationFee: 150,
+  // Reactivating a canceled account costs one month of its plan; see getReactivationFee.
   platformFeePercent: 1, // 1% of registrations
   stripeProcessingPercent: 2.9,
   stripeTransactionFee: 0.30,
@@ -434,6 +499,18 @@ export const PLATFORM_FEES = {
   // what's included in the tier, training calls, etc.
   extraHelpHourlyRate: 90,
 };
+
+/**
+ * Fee to reactivate a canceled account: one month of its plan.
+ * Annual-only plans (Basilica) use their annual price / 12.
+ */
+export function getReactivationFee(tierKey: string): number {
+  const tier = getTier(tierKey);
+  if (!tier) return 0;
+  return tier.billingOptions.includes('monthly')
+    ? tier.monthlyPrice
+    : Math.round((tier.annualPrice ?? 0) / 12);
+}
 
 /**
  * Calculate net revenue from a registration amount

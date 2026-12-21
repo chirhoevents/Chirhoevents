@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { POROS_FROM } from '@/lib/poros-email'
 import { prisma } from '@/lib/prisma'
-import { Resend } from 'resend'
+import { Resend } from '@/lib/resend'
 import { generateParticipantQRCode } from '@/lib/qr-code'
 import { uploadCertificate } from '@/lib/r2/upload-certificate'
+import { uploadSafeEnvCert } from '@/lib/r2/upload-safe-env-cert'
 import { incrementOrgStorage } from '@/lib/storage/track-storage'
 import { resolveReplyTo } from '@/lib/email-reply-to'
 import { sanitizeMedicalText } from '@/lib/medical-info'
 import { assertParticipantSlotAvailable, GroupCapacityFullError, GROUP_CAPACITY_FULL_MESSAGE } from '@/lib/group-participant-capacity'
+import { hasEventEnded, EVENT_ENDED_FORM_MESSAGE } from '@/lib/event-ended'
 
 const resend = new Resend(process.env.RESEND_API_KEY!)
 
@@ -116,6 +118,10 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'Invalid access code' }, { status: 404 })
       }
 
+      if (hasEventEnded(staffRegistration.event)) {
+        return NextResponse.json({ error: EVENT_ENDED_FORM_MESSAGE }, { status: 410 })
+      }
+
       if (staffRegistration.liabilityFormId) {
         return NextResponse.json({ error: 'Liability form already completed' }, { status: 400 })
       }
@@ -166,6 +172,37 @@ export async function POST(request: NextRequest) {
         data: { liabilityFormId: liabilityForm.id },
       })
 
+      // Staff certs live on the staff record (SafeEnvironmentCertificate rows
+      // require a group participant) — the same place admins upload them.
+      let staffCertUploaded = false
+      if (safe_env_cert_file && !safe_env_cert_upload_later) {
+        try {
+          const base64Data = safe_env_cert_file.replace(/^data:[^;]+;base64,/, '')
+          const fileBuffer = Buffer.from(base64Data, 'base64')
+
+          const certUrl = await uploadSafeEnvCert(
+            fileBuffer,
+            safe_env_cert_filename || 'certificate.pdf',
+            'staff',
+            staffRegistration.id,
+            staffRegistration.organizationId
+          )
+
+          await incrementOrgStorage(staffRegistration.organizationId, fileBuffer.length)
+
+          await prisma.staffRegistration.update({
+            where: { id: staffRegistration.id },
+            data: {
+              safeEnvironmentCertUrl: certUrl,
+              safeEnvironmentCertUploadedAt: new Date(),
+            },
+          })
+          staffCertUploaded = true
+        } catch (uploadError) {
+          console.error('[O18/Chaperone Submit] Failed to upload staff Safe Environment cert:', uploadError)
+        }
+      }
+
       const pdfUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/api/liability/forms/${liabilityForm.id}/pdf`
       await prisma.liabilityForm.update({
         where: { id: liabilityForm.id },
@@ -191,7 +228,10 @@ export async function POST(request: NextRequest) {
                     Download PDF Copy
                   </a>
                 </div>
-                ${participant_type === 'chaperone' && (!safe_env_cert_file || safe_env_cert_upload_later) ? `
+                ${staffCertUploaded ? `
+                <p style="color:#10B981;font-weight:bold;">Your Safe Environment certificate has been uploaded.</p>
+                ` : ''}
+                ${safe_env_cert_upload_later && !staffRegistration.safeEnvironmentCertUrl ? `
                 <div style="background-color:#FEF3C7;border-left:4px solid #F59E0B;padding:16px;border-radius:6px;margin:20px 0;">
                   <p style="margin:0 0 8px 0;color:#92400E;font-weight:bold;">Safe Environment Certificate Still Needed</p>
                   <p style="margin:0;color:#78716C;font-size:14px;">
@@ -222,6 +262,10 @@ export async function POST(request: NextRequest) {
 
       if (!vendorRegistration) {
         return NextResponse.json({ error: 'Invalid access code' }, { status: 404 })
+      }
+
+      if (hasEventEnded(vendorRegistration.event)) {
+        return NextResponse.json({ error: EVENT_ENDED_FORM_MESSAGE }, { status: 410 })
       }
 
       if (vendorRegistration.liabilityFormId) {
@@ -339,6 +383,10 @@ export async function POST(request: NextRequest) {
           { error: 'Invalid access code' },
           { status: 404 }
         )
+      }
+
+      if (hasEventEnded(individualRegistration.event)) {
+        return NextResponse.json({ error: EVENT_ENDED_FORM_MESSAGE }, { status: 410 })
       }
 
       eventName = individualRegistration.event.name
@@ -516,6 +564,10 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    if (hasEventEnded(groupRegistration.event)) {
+      return NextResponse.json({ error: EVENT_ENDED_FORM_MESSAGE }, { status: 410 })
+    }
+
     eventName = groupRegistration.event.name
     contactEmail = groupRegistration.groupLeaderEmail
 
@@ -528,9 +580,9 @@ export async function POST(request: NextRequest) {
     // other, only as many as there are real spots left actually get through.
     let participant
     try {
-      participant = await prisma.$transaction(async (tx) => {
+      const result = await prisma.$transaction(async (tx) => {
         await assertParticipantSlotAvailable(tx, groupRegistration.id)
-        return tx.participant.create({
+        const created = await tx.participant.create({
           data: {
             groupRegistrationId: groupRegistration.id,
             organizationId: groupRegistration.organizationId,
@@ -546,7 +598,55 @@ export async function POST(request: NextRequest) {
             parentEmail: null,
           },
         })
+        // Created in the same transaction as the Participant: if the form
+        // insert fails, the Participant rolls back too. Previously a failed
+        // form insert left a "Complete" participant with no form behind;
+        // the person resubmitted and the group leader saw duplicates with
+        // no view/delete actions.
+        const form = await tx.liabilityForm.create({
+          data: {
+            organizationId: groupRegistration.organizationId,
+            eventId: groupRegistration.eventId,
+            groupRegistrationId: groupRegistration.id,
+            participantId: created.id,
+            formType: 'youth_o18_chaperone',
+            participantType: participant_type,
+            participantFirstName: first_name,
+            participantLastName: last_name,
+            participantPreferredName: preferred_name || null,
+            participantAge: age,
+            participantGender: gender,
+            dateOfBirth: date_of_birth ? new Date(date_of_birth) : null,
+            participantEmail: email,
+            participantPhone: phone,
+            tShirtSize: t_shirt_size,
+            medicalConditions: cleanMedicalConditions,
+            medications: cleanMedications,
+            allergies: cleanAllergies,
+            dietaryRestrictions: cleanDietary,
+            adaAccommodations: cleanAda,
+            emergencyContact1Name: emergency_contact_1_name,
+            emergencyContact1Phone: emergency_contact_1_phone,
+            emergencyContact1Relation: emergency_contact_1_relation,
+            emergencyContact2Name: emergency_contact_2_name || null,
+            emergencyContact2Phone: emergency_contact_2_phone || null,
+            emergencyContact2Relation: emergency_contact_2_relation || null,
+            insuranceProvider: insurance_provider,
+            insurancePolicyNumber: insurance_policy_number,
+            insuranceGroupNumber: insurance_group_number || null,
+            signatureData: signatureData,
+            completed: true,
+            completedByEmail: email,
+            completedAt: new Date(),
+          },
+          include: {
+            event: true,
+          },
+        })
+        return { participant: created, liabilityForm: form }
       })
+      participant = result.participant
+      liabilityForm = result.liabilityForm
     } catch (err) {
       if (err instanceof GroupCapacityFullError) {
         return NextResponse.json({ error: GROUP_CAPACITY_FULL_MESSAGE }, { status: 409 })
@@ -564,48 +664,6 @@ export async function POST(request: NextRequest) {
     } catch (qrError) {
       console.error('Failed to generate QR code:', qrError)
     }
-
-    // Create liability form linked to the participant
-    liabilityForm = await prisma.liabilityForm.create({
-      data: {
-        organizationId: groupRegistration.organizationId,
-        eventId: groupRegistration.eventId,
-        groupRegistrationId: groupRegistration.id,
-        participantId: participant.id,
-        formType: 'youth_o18_chaperone',
-        participantType: participant_type,
-        participantFirstName: first_name,
-        participantLastName: last_name,
-        participantPreferredName: preferred_name || null,
-        participantAge: age,
-        participantGender: gender,
-        dateOfBirth: date_of_birth ? new Date(date_of_birth) : null,
-        participantEmail: email,
-        participantPhone: phone,
-        tShirtSize: t_shirt_size,
-        medicalConditions: cleanMedicalConditions,
-        medications: cleanMedications,
-        allergies: cleanAllergies,
-        dietaryRestrictions: cleanDietary,
-        adaAccommodations: cleanAda,
-        emergencyContact1Name: emergency_contact_1_name,
-        emergencyContact1Phone: emergency_contact_1_phone,
-        emergencyContact1Relation: emergency_contact_1_relation,
-        emergencyContact2Name: emergency_contact_2_name || null,
-        emergencyContact2Phone: emergency_contact_2_phone || null,
-        emergencyContact2Relation: emergency_contact_2_relation || null,
-        insuranceProvider: insurance_provider,
-        insurancePolicyNumber: insurance_policy_number,
-        insuranceGroupNumber: insurance_group_number || null,
-        signatureData: signatureData,
-        completed: true,
-        completedByEmail: email,
-        completedAt: new Date(),
-      },
-      include: {
-        event: true,
-      },
-    })
 
     // Handle safe environment certificate if chaperone and uploaded
     if (participant_type === 'chaperone' && safe_env_cert_file && !safe_env_cert_upload_later) {

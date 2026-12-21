@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getClerkUserIdFromRequest } from '@/lib/jwt-auth-helper'
+import { getClergyRoleLabel, getRatioGender } from '@/lib/clergy-roles'
 
 export async function GET(request: NextRequest) {
   try {
@@ -22,8 +23,11 @@ export async function GET(request: NextRequest) {
       include: {
         participants: {
           include: {
+            // Prefer the signed form: a stray pending form created later (e.g. a
+            // parent link sent for someone who already signed) would otherwise
+            // make View/Download show a blank form.
             liabilityForms: {
-              orderBy: { createdAt: 'desc' },
+              orderBy: [{ completed: 'desc' }, { createdAt: 'desc' }],
               take: 1,
             },
           },
@@ -77,8 +81,9 @@ export async function GET(request: NextRequest) {
         firstName: participant.firstName,
         lastName: participant.lastName,
         age: participant.age,
-        gender: participant.gender,
+        gender: getRatioGender(participant.participantType, participant.clergyTitle, participant.gender),
         participantType: participant.participantType,
+        clergyRoleLabel: getClergyRoleLabel(participant.participantType, participant.clergyTitle),
         formStatus,
         formId: latestForm?.id,
         pdfUrl: latestForm?.pdfUrl,

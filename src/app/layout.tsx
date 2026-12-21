@@ -1,7 +1,18 @@
 import type { Metadata } from "next";
 import { ClerkProvider } from '@clerk/nextjs'
 import { Analytics } from '@vercel/analytics/next'
+import localFont from 'next/font/local'
 import "./globals.css";
+
+// Display font for marketing headlines; exposed as a CSS variable so it only
+// applies where `font-display` is used. Self-hosted (Plus Jakarta Sans, latin,
+// variable weight) so builds never depend on fetching it from Google Fonts.
+const displayFont = localFont({
+  src: './fonts/PlusJakartaSans-latin-variable.woff2',
+  weight: '600 800',
+  variable: '--font-display',
+  display: 'swap',
+})
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://chirhoevents.com'),
@@ -59,7 +70,7 @@ export default function RootLayout({
 }>) {
   return (
     <ClerkProvider>
-      <html lang="en">
+      <html lang="en" className={displayFont.variable}>
         <body className="antialiased">
           {/* Skip to main content link for accessibility */}
           <a

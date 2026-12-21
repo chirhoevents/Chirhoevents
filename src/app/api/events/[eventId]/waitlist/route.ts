@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { Resend } from 'resend'
+import { Resend } from '@/lib/resend'
 import { generateWaitlistConfirmationEmail } from '@/lib/email-templates'
 import { resolveReplyTo } from '@/lib/email-reply-to'
 
@@ -383,6 +383,7 @@ export async function POST(
         partySize: parseInt(partySize),
         organizationName: event.organization.name,
         eventUrl,
+        supportEmail: resolveReplyTo(event.settings, event.organization),
       })
 
       await resend.emails.send({

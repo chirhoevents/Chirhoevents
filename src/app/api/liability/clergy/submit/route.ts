@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { POROS_FROM } from '@/lib/poros-email'
 import { prisma } from '@/lib/prisma'
-import { Resend } from 'resend'
+import { Resend } from '@/lib/resend'
 import { generateLiabilityFormPDF } from '@/lib/pdf/generate-liability-form-pdf'
 import { uploadLiabilityFormPDF } from '@/lib/r2/upload-pdf'
 import { generateParticipantQRCode } from '@/lib/qr-code'
 import { resolveReplyTo } from '@/lib/email-reply-to'
 import { sanitizeMedicalText } from '@/lib/medical-info'
+import { getClergyGender } from '@/lib/clergy-roles'
 import { assertParticipantSlotAvailable, GroupCapacityFullError, GROUP_CAPACITY_FULL_MESSAGE } from '@/lib/group-participant-capacity'
+import { hasEventEnded, EVENT_ENDED_FORM_MESSAGE } from '@/lib/event-ended'
 
 const resend = new Resend(process.env.RESEND_API_KEY!)
 
@@ -73,6 +75,9 @@ export async function POST(request: NextRequest) {
 
 
 
+    // The form doesn't ask for gender; the title implies it (Sister = female).
+    const participantGender = getClergyGender('priest', clergy_title) ?? 'male'
+
     // Build signature data (shared by both STF- and group paths)
     const signatureData = {
       full_legal_name: signature_full_name,
@@ -94,6 +99,10 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'Invalid access code' }, { status: 404 })
       }
 
+      if (hasEventEnded(staffRegistration.event)) {
+        return NextResponse.json({ error: EVENT_ENDED_FORM_MESSAGE }, { status: 410 })
+      }
+
       if (staffRegistration.liabilityFormId) {
         return NextResponse.json({ error: 'Liability form already completed' }, { status: 400 })
       }
@@ -112,6 +121,7 @@ export async function POST(request: NextRequest) {
           eventId: staffRegistration.eventId,
           formType: 'clergy',
           participantType: 'priest' as any,
+          participantGender: participantGender,
           participantFirstName: first_name,
           participantLastName: last_name,
           participantPreferredName: preferred_name || null,
@@ -197,15 +207,20 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    if (hasEventEnded(groupRegistration.event)) {
+      return NextResponse.json({ error: EVENT_ENDED_FORM_MESSAGE }, { status: 410 })
+    }
+
     // Enforce the group's registered participant cap. Check and create happen
     // in one transaction (row-locked on the group) so that if several clergy
     // from the same group submit within milliseconds of each other, only as
     // many as there are real spots left actually get through.
     let participant
+    let liabilityForm
     try {
-      participant = await prisma.$transaction(async (tx) => {
+      const result = await prisma.$transaction(async (tx) => {
         await assertParticipantSlotAvailable(tx, groupRegistration.id)
-        return tx.participant.create({
+        const created = await tx.participant.create({
           data: {
             groupRegistrationId: groupRegistration.id,
             organizationId: groupRegistration.organizationId,
@@ -214,7 +229,7 @@ export async function POST(request: NextRequest) {
             preferredName: preferred_name || null,
             email: email,
             age: age,
-            gender: 'male' as any, // Default to male for clergy (can be updated if needed)
+            gender: participantGender,
             participantType: 'priest',
             clergyTitle: clergy_title,
             tShirtSize: t_shirt_size,
@@ -222,7 +237,60 @@ export async function POST(request: NextRequest) {
             parentEmail: null, // Not applicable for clergy
           },
         })
+        // Created in the same transaction as the Participant: if the form
+        // insert fails, the Participant rolls back too. Previously a failed
+        // form insert left a "Complete" participant with no form behind;
+        // the person resubmitted and the group leader saw duplicates with
+        // no view/delete actions.
+        const form = await tx.liabilityForm.create({
+          data: {
+            organizationId: groupRegistration.organizationId,
+            eventId: groupRegistration.eventId,
+            groupRegistrationId: groupRegistration.id,
+            participantId: created.id,
+            formType: 'clergy',
+            participantType: 'priest' as any,
+            participantGender: participantGender,
+            participantFirstName: first_name,
+            participantLastName: last_name,
+            participantPreferredName: preferred_name || null,
+            participantAge: age,
+            dateOfBirth: date_of_birth ? new Date(date_of_birth) : null,
+            participantEmail: email,
+            participantPhone: phone,
+            tShirtSize: t_shirt_size,
+            clergyTitle: clergy_title,
+            dioceseOfIncardination: diocese_of_incardination,
+            currentAssignment: current_assignment || null,
+            facultyInformation: faculty_information || null,
+            needsHousing: needs_housing || false,
+            medicalConditions: sanitizeMedicalText(medical_conditions) || null,
+            medications: sanitizeMedicalText(medications) || null,
+            allergies: sanitizeMedicalText(allergies) || null,
+            dietaryRestrictions: sanitizeMedicalText(dietary_restrictions) || null,
+            adaAccommodations: sanitizeMedicalText(ada_accommodations) || null,
+            emergencyContact1Name: emergency_contact_1_name,
+            emergencyContact1Phone: emergency_contact_1_phone,
+            emergencyContact1Relation: emergency_contact_1_relation,
+            emergencyContact2Name: emergency_contact_2_name || null,
+            emergencyContact2Phone: emergency_contact_2_phone || null,
+            emergencyContact2Relation: emergency_contact_2_relation || null,
+            insuranceProvider: insurance_provider,
+            insurancePolicyNumber: insurance_policy_number,
+            insuranceGroupNumber: insurance_group_number || null,
+            signatureData: signatureData,
+            completed: true,
+            completedByEmail: email,
+            completedAt: new Date(),
+          },
+          include: {
+            event: true,
+          },
+        })
+        return { participant: created, liabilityForm: form }
       })
+      participant = result.participant
+      liabilityForm = result.liabilityForm
     } catch (err) {
       if (err instanceof GroupCapacityFullError) {
         return NextResponse.json({ error: GROUP_CAPACITY_FULL_MESSAGE }, { status: 409 })
@@ -241,52 +309,6 @@ export async function POST(request: NextRequest) {
       console.error('Failed to generate QR code:', qrError)
       // Continue without failing - QR code can be generated later
     }
-
-    // Create liability form linked to the participant
-    const liabilityForm = await prisma.liabilityForm.create({
-      data: {
-        organizationId: groupRegistration.organizationId,
-        eventId: groupRegistration.eventId,
-        groupRegistrationId: groupRegistration.id,
-        participantId: participant.id,
-        formType: 'clergy',
-        participantType: 'priest' as any,
-        participantFirstName: first_name,
-        participantLastName: last_name,
-        participantPreferredName: preferred_name || null,
-        participantAge: age,
-        dateOfBirth: date_of_birth ? new Date(date_of_birth) : null,
-        participantEmail: email,
-        participantPhone: phone,
-        tShirtSize: t_shirt_size,
-        clergyTitle: clergy_title,
-        dioceseOfIncardination: diocese_of_incardination,
-        currentAssignment: current_assignment || null,
-        facultyInformation: faculty_information || null,
-        needsHousing: needs_housing || false,
-        medicalConditions: sanitizeMedicalText(medical_conditions) || null,
-        medications: sanitizeMedicalText(medications) || null,
-        allergies: sanitizeMedicalText(allergies) || null,
-        dietaryRestrictions: sanitizeMedicalText(dietary_restrictions) || null,
-        adaAccommodations: sanitizeMedicalText(ada_accommodations) || null,
-        emergencyContact1Name: emergency_contact_1_name,
-        emergencyContact1Phone: emergency_contact_1_phone,
-        emergencyContact1Relation: emergency_contact_1_relation,
-        emergencyContact2Name: emergency_contact_2_name || null,
-        emergencyContact2Phone: emergency_contact_2_phone || null,
-        emergencyContact2Relation: emergency_contact_2_relation || null,
-        insuranceProvider: insurance_provider,
-        insurancePolicyNumber: insurance_policy_number,
-        insuranceGroupNumber: insurance_group_number || null,
-        signatureData: signatureData,
-        completed: true,
-        completedByEmail: email,
-        completedAt: new Date(),
-      },
-      include: {
-        event: true,
-      },
-    })
 
     // Generate PDF URL (using API endpoint for now until R2 is set up)
     const pdfUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/api/liability/forms/${liabilityForm.id}/pdf`

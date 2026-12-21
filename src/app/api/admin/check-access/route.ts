@@ -1,20 +1,10 @@
 import { NextResponse, NextRequest } from 'next/server'
 import { getCurrentUser, isAdmin } from '@/lib/auth-utils'
+import { PORTAL_ONLY_HOME } from '@/lib/permissions'
 import { cookies } from 'next/headers'
 import { prisma } from '@/lib/prisma'
 import { resolveModuleAccess } from '@/lib/subscription-tiers'
-
-// Decode JWT payload to extract user ID when cookies aren't available
-function decodeJwtPayload(token: string): { sub?: string } | null {
-  try {
-    const parts = token.split('.')
-    if (parts.length !== 3) return null
-    const payload = Buffer.from(parts[1], 'base64').toString('utf-8')
-    return JSON.parse(payload)
-  } catch {
-    return null
-  }
-}
+import { verifyClerkSessionToken } from '@/lib/jwt-auth-helper'
 
 export async function GET(request: NextRequest) {
   console.log('🔐 [API check-access] Request received')
@@ -25,9 +15,9 @@ export async function GET(request: NextRequest) {
     console.log('🔐 [API check-access] Auth header present:', !!authHeader)
     if (authHeader?.startsWith('Bearer ')) {
       const token = authHeader.substring(7)
-      const payload = decodeJwtPayload(token)
-      if (payload?.sub) {
-        overrideUserId = payload.sub
+      const verifiedUserId = await verifyClerkSessionToken(token)
+      if (verifiedUserId) {
+        overrideUserId = verifiedUserId
         console.log('🔐 [API check-access] Extracted userId from JWT:', overrideUserId)
       }
     }
@@ -49,7 +39,11 @@ export async function GET(request: NextRequest) {
     if (!isAdmin(user)) {
       console.log('❌ [API check-access] User is not admin - returning 403')
       return NextResponse.json(
-        { error: 'Access denied - Admin role required' },
+        {
+          error: 'Access denied - Admin role required',
+          // Portal-only coordinators go to their own portal
+          redirectTo: PORTAL_ONLY_HOME[user.role],
+        },
         { status: 403 }
       )
     }
@@ -110,6 +104,7 @@ export async function GET(request: NextRequest) {
         organization?.modulesEnabled,
         organization?.subscriptionTier || ''
       ),
+      subscriptionTier: organization?.subscriptionTier || null,
       primaryColor: organization?.primaryColor || '#1E3A5F',
       secondaryColor: organization?.secondaryColor || '#9C8466',
       isImpersonating: isImpersonating,

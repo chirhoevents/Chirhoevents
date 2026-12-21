@@ -69,7 +69,12 @@ const ROOM_TYPE_OPTIONS = [
 const ROOM_PURPOSE_OPTIONS = [
   { value: 'housing', label: 'Housing', color: 'bg-blue-100 text-blue-800' },
   { value: 'small_group', label: 'Small Group', color: 'bg-purple-100 text-purple-800' },
+  { value: 'both', label: 'Housing + Small Group', color: 'bg-teal-100 text-teal-800' },
 ]
+
+const PURPOSE_LABELS: Record<string, string> = Object.fromEntries(
+  ROOM_PURPOSE_OPTIONS.map((o) => [o.value, o.label])
+)
 
 export function RoomsManager({
   eventId,
@@ -93,7 +98,7 @@ export function RoomsManager({
     roomNumber: '',
     floor: 1,
     roomType: 'double' as 'single' | 'double' | 'triple' | 'quad' | 'custom',
-    roomPurpose: 'housing' as 'housing' | 'small_group',
+    roomPurpose: 'housing' as 'housing' | 'small_group' | 'both',
     capacity: 2,
     isAvailable: true,
     isAdaAccessible: false,
@@ -115,9 +120,10 @@ export function RoomsManager({
   const filteredRooms = rooms.filter(r => {
     if (selectedBuildingId && r.buildingId !== selectedBuildingId) return false
     if (purposeFilter !== 'all') {
-      // Treat null/undefined roomPurpose as 'housing' (the default)
+      // Treat null/undefined roomPurpose as 'housing' (the default). A
+      // 'both' room shows under either filter since it's used for each.
       const roomPurpose = r.roomPurpose || 'housing'
-      if (roomPurpose !== purposeFilter) return false
+      if (roomPurpose !== purposeFilter && roomPurpose !== 'both') return false
     }
     return true
   })
@@ -297,7 +303,7 @@ export function RoomsManager({
   }
 
   // Bulk update room purposes
-  async function handleBulkPurposeUpdate(newPurpose: 'housing' | 'small_group') {
+  async function handleBulkPurposeUpdate(newPurpose: 'housing' | 'small_group' | 'both') {
     if (selectedRoomIds.size === 0) {
       toast.error('No rooms selected')
       return
@@ -320,7 +326,7 @@ export function RoomsManager({
       }
 
       const result = await response.json()
-      toast.success(`Updated ${result.count} rooms to ${newPurpose === 'housing' ? 'Housing' : 'Small Group'}`)
+      toast.success(`Updated ${result.count} rooms to ${PURPOSE_LABELS[newPurpose]}`)
       setSelectedRoomIds(new Set())
       onRefresh()
     } catch (error) {
@@ -469,6 +475,16 @@ export function RoomsManager({
               </Button>
               <Button
                 size="sm"
+                variant="outline"
+                onClick={() => handleBulkPurposeUpdate('both')}
+                disabled={bulkUpdating}
+                className="bg-teal-100 text-teal-800 border-teal-300 hover:bg-teal-200"
+              >
+                {bulkUpdating ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : null}
+                Set as Both
+              </Button>
+              <Button
+                size="sm"
                 variant="ghost"
                 onClick={() => setSelectedRoomIds(new Set())}
               >
@@ -505,6 +521,7 @@ export function RoomsManager({
                 <TableHead>Floor</TableHead>
                 <TableHead>Type</TableHead>
                 <TableHead>Purpose</TableHead>
+                <TableHead>Used By</TableHead>
                 <TableHead className="text-center">Occupancy</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead className="w-[50px]"></TableHead>
@@ -513,6 +530,10 @@ export function RoomsManager({
             <TableBody>
               {filteredRooms.map((room) => {
                 const building = buildings.find(b => b.id === room.buildingId)
+                const meetingGroups = room.smallGroupAssignedGroups || []
+                const meetingCount = meetingGroups.reduce((sum, g) => sum + (g.totalParticipants || 0), 0)
+                const sleepsHere = room.roomPurpose !== 'small_group'
+                const meetsHere = room.roomPurpose === 'small_group' || room.roomPurpose === 'both' || meetingGroups.length > 0
                 return (
                   <TableRow key={room.id}>
                     <TableCell>
@@ -544,27 +565,61 @@ export function RoomsManager({
                         )
                       })()}
                     </TableCell>
+                    <TableCell>
+                      {meetingGroups.length === 0 && !room.allocatedToGroup ? (
+                        <span className="text-muted-foreground">-</span>
+                      ) : (
+                        <div className="space-y-1 text-sm">
+                          {meetingGroups.map((g) => (
+                            <div key={g.id}>
+                              <span className="text-muted-foreground">Small group: </span>
+                              {g.groupName}
+                            </div>
+                          ))}
+                          {room.allocatedToGroup && (
+                            <div>
+                              <span className="text-muted-foreground">Reserved for: </span>
+                              {room.allocatedToGroup.groupName}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </TableCell>
                     <TableCell className="text-center">
-                      <div className="flex items-center justify-center gap-1">
-                        <Users className="w-4 h-4 text-muted-foreground" />
-                        <span
-                          className={
-                            room.currentOccupancy >= room.capacity
-                              ? 'text-red-600 font-medium'
-                              : ''
-                          }
-                        >
-                          {room.currentOccupancy}/{room.capacity}
-                        </span>
+                      <div className="space-y-1 text-sm">
+                        {sleepsHere && (
+                          <div className="flex items-center justify-center gap-1" title="People sleeping here">
+                            <Users className="w-4 h-4 text-muted-foreground" />
+                            <span className={room.currentOccupancy >= room.capacity ? 'text-red-600 font-medium' : ''}>
+                              {room.currentOccupancy}/{room.capacity}
+                            </span>
+                            {meetsHere && <span className="text-xs text-muted-foreground">beds</span>}
+                          </div>
+                        )}
+                        {meetsHere && (
+                          <div className="flex items-center justify-center gap-1" title="People meeting here for small groups">
+                            {!sleepsHere && <Users className="w-4 h-4 text-muted-foreground" />}
+                            <span className={meetingCount > room.capacity ? 'text-red-600 font-medium' : ''}>
+                              {meetingCount}/{room.capacity}
+                            </span>
+                            {sleepsHere && <span className="text-xs text-muted-foreground">meeting</span>}
+                          </div>
+                        )}
                       </div>
                     </TableCell>
                     <TableCell>
                       {!room.isAvailable ? (
                         <Badge variant="secondary">Unavailable</Badge>
-                      ) : room.currentOccupancy >= room.capacity ? (
+                      ) : sleepsHere && room.currentOccupancy >= room.capacity ? (
                         <Badge className="bg-red-100 text-red-800">Full</Badge>
-                      ) : room.currentOccupancy > 0 ? (
+                      ) : meetingCount > room.capacity ? (
+                        <Badge className="bg-red-100 text-red-800">Over capacity</Badge>
+                      ) : sleepsHere && room.currentOccupancy > 0 ? (
                         <Badge className="bg-yellow-100 text-yellow-800">Partial</Badge>
+                      ) : meetingGroups.length > 0 ? (
+                        <Badge className="bg-purple-100 text-purple-800">In use</Badge>
+                      ) : room.allocatedToGroup ? (
+                        <Badge className="bg-amber-100 text-amber-800">Reserved</Badge>
                       ) : (
                         <Badge className="bg-green-100 text-green-800">Available</Badge>
                       )}
@@ -691,7 +746,7 @@ export function RoomsManager({
                 <Label htmlFor="roomPurpose">Room Purpose</Label>
                 <Select
                   value={formData.roomPurpose}
-                  onValueChange={(value: 'housing' | 'small_group') =>
+                  onValueChange={(value: 'housing' | 'small_group' | 'both') =>
                     setFormData({ ...formData, roomPurpose: value })
                   }
                 >
@@ -707,7 +762,7 @@ export function RoomsManager({
                   </SelectContent>
                 </Select>
                 <p className="text-xs text-muted-foreground">
-                  Housing = bed assignments, Small Group = meeting rooms
+                  Housing = where people sleep, Small Group = meeting rooms, Both = sleeping room that also hosts a small group
                 </p>
               </div>
 

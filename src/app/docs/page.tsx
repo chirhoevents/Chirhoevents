@@ -1,10 +1,11 @@
 'use client'
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { PublicNav } from "@/components/PublicNav"
 import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Search, BookOpen, Users, ClipboardCheck, Home, Heart, BarChart3, FileText, HelpCircle } from "lucide-react"
+import { luxDocContent, luxDocSections } from "./lux-docs"
 
 const docSections = [
   {
@@ -18,8 +19,10 @@ const docSections = [
       { id: "subscription-billing", title: "How Subscription Billing Works" },
       { id: "subscription-upgrade", title: "Upgrading or Changing Your Plan" },
       { id: "setup", title: "Setting Up Your Organization" },
+      { id: "stripe-connect", title: "Connecting Stripe to Accept Payments" },
     ]
   },
+  ...luxDocSections.slice(0, 1),
   {
     id: "org-admins",
     title: "For Organization Admins",
@@ -46,6 +49,7 @@ const docSections = [
       { id: "poros-liability-wording", title: "Setting Up Liability Form Wording" },
       { id: "salve-checkin", title: "Using SALVE for Check-In" },
       { id: "rapha-medical", title: "Using Rapha for Medical Info" },
+      { id: "vendor-leads-admin", title: "Vendor Lead Retrieval" },
       { id: "reports", title: "Generating Reports" },
       { id: "custom-reports", title: "Custom Report Builder" },
       { id: "team", title: "Managing Your Team" },
@@ -91,12 +95,15 @@ const docSections = [
       { id: "vendor-registration", title: "Vendor Booth Registration" },
       { id: "vendor-portal", title: "Using the Vendor Portal" },
       { id: "vendor-staff", title: "Managing Booth Staff" },
+      { id: "vendor-leads", title: "Scanning Badges for Leads" },
       { id: "vendor-future", title: "Upcoming Features" },
     ]
   },
+  ...luxDocSections.slice(1),
 ]
 
 const docContent: Record<string, { title: string; content: React.ReactNode }> = {
+  ...luxDocContent,
   "overview": {
     title: "What is ChiRho Events?",
     content: (
@@ -114,6 +121,7 @@ const docContent: Record<string, { title: string; content: React.ReactNode }> = 
           <li><strong>SALVE Check-In</strong> - QR code scanning, packet printing, and name badges</li>
           <li><strong>Rapha Medical</strong> - Secure access to medical information and allergy alerts</li>
           <li><strong>Reports & Integrations</strong> - Export to Google Sheets, Mailchimp, and QuickBooks</li>
+          <li><strong>Lux for Parishes</strong> - Simple event sign-ups plus faith formation and sacrament registration, on the Chapel and Parish plans (<a href="/docs?section=lux-overview" className="text-navy underline">learn more</a>)</li>
         </ul>
         <h3 className="text-xl font-semibold text-navy mt-6">Why ChiRho?</h3>
         <p>
@@ -158,7 +166,27 @@ const docContent: Record<string, { title: string; content: React.ReactNode }> = 
     title: "Choosing the Right Plan",
     content: (
       <div className="space-y-4">
-        <p>ChiRho offers five subscription tiers to fit organizations of all sizes:</p>
+        <p>ChiRho offers five plans. The two smaller plans are built around <strong>Lux</strong>, our simple parish module. The three larger plans include the full Events portal for retreats, conferences and diocesan gatherings.</p>
+        <h3 className="text-xl font-semibold text-navy mt-6">For parishes: Lux plans</h3>
+        <p>Simple events and sign-ups, plus faith formation and sacrament registration. See <a href="/docs?section=lux-overview" className="text-navy underline">What is Lux?</a></p>
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse border border-gray-200 mt-4">
+            <thead className="bg-navy text-white">
+              <tr>
+                <th className="border border-gray-200 p-3 text-left">Plan</th>
+                <th className="border border-gray-200 p-3 text-left">Price</th>
+                <th className="border border-gray-200 p-3 text-left">Simple events/year</th>
+                <th className="border border-gray-200 p-3 text-left">Faith formation programs</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td className="border p-3">Chapel</td><td className="border p-3">$39/mo or $390/yr</td><td className="border p-3">5</td><td className="border p-3">Unlimited</td></tr>
+              <tr><td className="border p-3">Parish</td><td className="border p-3">$59/mo or $590/yr</td><td className="border p-3">10</td><td className="border p-3">Unlimited</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h3 className="text-xl font-semibold text-navy mt-6">For larger events: the full Events portal</h3>
+        <p>Group registration with leader portals, liability forms, Poros housing, SALVE check-in and Rapha medical. Lux can be added to these plans on request.</p>
         <div className="overflow-x-auto">
           <table className="w-full border-collapse border border-gray-200 mt-4">
             <thead className="bg-navy text-white">
@@ -170,10 +198,8 @@ const docContent: Record<string, { title: string; content: React.ReactNode }> = 
               </tr>
             </thead>
             <tbody>
-              <tr><td className="border p-3">Chapel</td><td className="border p-3">$39/mo</td><td className="border p-3">1</td><td className="border p-3">500</td></tr>
-              <tr><td className="border p-3">Parish</td><td className="border p-3">$59/mo</td><td className="border p-3">3</td><td className="border p-3">750</td></tr>
-              <tr><td className="border p-3">Cathedral</td><td className="border p-3">$150/mo</td><td className="border p-3">5</td><td className="border p-3">1,250</td></tr>
-              <tr><td className="border p-3">Shrine</td><td className="border p-3">$200/mo</td><td className="border p-3">10</td><td className="border p-3">3,000</td></tr>
+              <tr><td className="border p-3">Cathedral</td><td className="border p-3">$150/mo or $1,500/yr</td><td className="border p-3">5</td><td className="border p-3">1,250</td></tr>
+              <tr><td className="border p-3">Shrine</td><td className="border p-3">$200/mo or $2,000/yr</td><td className="border p-3">10</td><td className="border p-3">3,000</td></tr>
               <tr><td className="border p-3">Basilica</td><td className="border p-3">Starting at $5,000/yr</td><td className="border p-3">Unlimited</td><td className="border p-3">Custom</td></tr>
             </tbody>
           </table>
@@ -182,8 +208,9 @@ const docContent: Record<string, { title: string; content: React.ReactNode }> = 
           <strong>Additional fees:</strong> A one-time setup fee that varies by plan
           (Chapel & Parish: $50, Cathedral: $250, Shrine: $400, Basilica: custom),
           Stripe processing (2.9% + $0.30 per transaction), and 1% ChiRho platform fee.
-          Cathedral and Shrine plans include a 1-hour onboarding phone call;
-          Chapel and Parish are self-serve. Extra help, training, or custom setup work
+          The setup fee covers us setting up your account and branding, and Cathedral and
+          Shrine also include a 1-hour onboarding phone call. Paying yearly gets you 2 months
+          free on any plan. Extra help, training, or custom setup work
           is available for any plan at <strong>$90/hour</strong>.
         </p>
       </div>
@@ -198,11 +225,11 @@ const docContent: Record<string, { title: string; content: React.ReactNode }> = 
           from the moment you are approved to your recurring monthly charges.
         </p>
 
-        <h3 className="text-xl font-semibold text-navy mt-6">Step 1 — Access or Setup Fee</h3>
+        <h3 className="text-xl font-semibold text-navy mt-6">Step 1 — Setup Fee</h3>
         <p>
           After your onboarding request is approved, you will receive an email with a link to pay
           a one-time setup fee. The amount depends on your plan: <strong>$50</strong> for
-          Chapel/Parish (basic access fee, self-serve), <strong>$250</strong> for Cathedral,
+          Chapel/Parish, <strong>$250</strong> for Cathedral,
           <strong> $400</strong> for Shrine (both include a 1-hour onboarding phone call), and
           custom pricing for Basilica.
         </p>
@@ -328,31 +355,141 @@ const docContent: Record<string, { title: string; content: React.ReactNode }> = 
     title: "Setting Up Your Organization",
     content: (
       <div className="space-y-4">
-        <p>After your account is approved, follow these steps to configure your organization:</p>
+        <p>
+          Once your organization is approved, you&apos;ll get a welcome email with a link to create your
+          login. After that, work through these steps in order. Most organizations finish them in an afternoon.
+        </p>
         <ol className="list-decimal list-inside space-y-4 text-gray-600">
           <li>
+            <strong>Create your login</strong>
+            <p className="ml-6 mt-1">
+              Click <strong>Create My Login</strong> in your welcome email and set your password. The link
+              connects your login to your organization as its administrator. After that, sign in any time
+              at <a href="/sign-in" className="text-navy underline">chirhoevents.com/sign-in</a>.
+            </p>
+          </li>
+          <li>
             <strong>Complete your organization profile</strong>
-            <p className="ml-6 mt-1">Add your logo, contact information, and billing details.</p>
+            <p className="ml-6 mt-1">
+              Go to <strong>Settings &rarr; Organization</strong> and check your organization&apos;s name,
+              contact details, and address. Then open <strong>Settings &rarr; Branding</strong> to upload your
+              logo and choose your colors. They appear on your public registration pages.
+            </p>
           </li>
           <li>
-            <strong>Set up payment processing</strong>
-            <p className="ml-6 mt-1">Connect your Stripe account to receive registration payments.</p>
+            <strong>Connect Stripe</strong>
+            <p className="ml-6 mt-1">
+              Go to <strong>Settings &rarr; Integrations</strong> and click <strong>Connect Stripe</strong> so
+              attendees can pay online. See{" "}
+              <a href="/docs?section=stripe-connect" className="text-navy underline">Connecting Stripe to Accept Payments</a>{" "}
+              for exactly what Stripe asks for.
+            </p>
           </li>
           <li>
-            <strong>Add team members</strong>
-            <p className="ml-6 mt-1">Invite other administrators who will help manage events.</p>
+            <strong>Build your first event</strong>
+            <p className="ml-6 mt-1">
+              Click <strong>Events</strong> in the sidebar, then <strong>Create New Event</strong>. See{" "}
+              <a href="/docs?section=create-event" className="text-navy underline">Creating Your First Event</a>.
+            </p>
           </li>
           <li>
-            <strong>Configure default settings</strong>
-            <p className="ml-6 mt-1">Set up default liability forms, email templates, and notification preferences.</p>
+            <strong>Open registration and share your link</strong>
+            <p className="ml-6 mt-1">
+              Make the event visible, open registration, and share the link. See{" "}
+              <a href="/docs?section=event-visibility" className="text-navy underline">Event Visibility &amp; Registration Status</a>.
+            </p>
+          </li>
+          <li>
+            <strong>Invite your team (optional)</strong>
+            <p className="ml-6 mt-1">
+              Go to <strong>Settings &rarr; Team</strong> and click <strong>Invite Team Member</strong>. See{" "}
+              <a href="/docs?section=team" className="text-navy underline">Managing Your Team</a>.
+            </p>
           </li>
         </ol>
         <div className="bg-beige p-4 rounded-lg mt-6">
           <p className="text-sm">
-            <strong>Tip:</strong> Our onboarding team is available to help you through setup.
-            Email support@chirhoevents.com with any questions.
+            <strong>Tip:</strong> Chapel and Parish plans don&apos;t include an onboarding call, so these docs are your guide. If
+            something isn&apos;t working the way they describe, email{" "}
+            <a href="mailto:support@chirhoevents.com" className="text-navy underline">support@chirhoevents.com</a>.
+            Hands-on setup help and training are available on any plan at <strong>$90/hour</strong>.
           </p>
         </div>
+      </div>
+    )
+  },
+  "stripe-connect": {
+    title: "Connecting Stripe to Accept Payments",
+    content: (
+      <div className="space-y-4">
+        <p>
+          ChiRho Events uses Stripe to take card payments for your events. Payments go straight from your
+          attendees to your organization&apos;s bank account. ChiRho Events never holds your money. You need
+          to connect Stripe before attendees can pay online.
+        </p>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Before You Start</h3>
+        <p>Stripe will ask for the following, so have it ready:</p>
+        <ul className="list-disc list-inside space-y-2 text-gray-600 mt-2">
+          <li>Your organization&apos;s <strong>legal name and address</strong></li>
+          <li>Your <strong>EIN</strong> (tax ID number). For churches and non-profits, this is your 501(c)(3) number</li>
+          <li>The <strong>routing and account number</strong> of the bank account payouts should go to (use the organization&apos;s account, not a personal one)</li>
+          <li>A <strong>government ID</strong> for the person setting it up, plus their date of birth and the last 4 digits of their SSN</li>
+          <li>Your <strong>website</strong> and a <strong>support phone number and email</strong> attendees can contact about payments</li>
+        </ul>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Connecting Your Account</h3>
+        <ol className="list-decimal list-inside space-y-4 text-gray-600">
+          <li>
+            <strong>Open your integrations</strong>
+            <p className="ml-6 mt-1">From your admin dashboard, go to <strong>Settings &rarr; Integrations</strong>.</p>
+          </li>
+          <li>
+            <strong>Confirm the Stripe account email</strong>
+            <p className="ml-6 mt-1">
+              The <strong>Stripe Account Email</strong> is used to create or sign in to your Stripe account.
+              Change it if the Stripe account should belong to someone else, such as your finance or business manager.
+            </p>
+          </li>
+          <li>
+            <strong>Click Connect Stripe</strong>
+            <p className="ml-6 mt-1">
+              You&apos;re taken to Stripe to enter the information above. If you don&apos;t have a Stripe account
+              yet, Stripe creates one for you as part of this process. It takes about 15 minutes.
+            </p>
+          </li>
+          <li>
+            <strong>Sync your status</strong>
+            <p className="ml-6 mt-1">
+              When Stripe sends you back to ChiRho Events, click <strong>Sync Status from Stripe</strong>. Once
+              Stripe has approved your account (usually within a few minutes), the status shows as connected and
+              you can accept payments.
+            </p>
+          </li>
+        </ol>
+
+        <div className="bg-blue-50 border-l-4 border-blue-400 p-4 mt-4">
+          <p className="text-sm">
+            <strong>Still showing as incomplete?</strong> Stripe sometimes needs one more piece of information.
+            On the Integrations page, open the setup help to see each item Stripe may ask for and where to
+            enter it in your Stripe Dashboard, then click <strong>Sync Status from Stripe</strong> again.
+          </p>
+        </div>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Fees</h3>
+        <ul className="list-disc list-inside space-y-2 text-gray-600 mt-2">
+          <li>Stripe&apos;s processing fee: <strong>2.9% + $0.30</strong> per card payment</li>
+          <li>ChiRho Events platform fee: <strong>1%</strong> per registration payment</li>
+          <li>These apply to each payment you collect and are separate from your subscription</li>
+          <li>Check and cash payments you record in ChiRho Events don&apos;t go through Stripe</li>
+        </ul>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Changing Who Manages Stripe</h3>
+        <p>
+          If the wrong person connected Stripe, or the person who set it up has left, email{" "}
+          <a href="mailto:support@chirhoevents.com" className="text-navy underline">support@chirhoevents.com</a>.
+          We can reset the connection so the right person can connect a different Stripe account.
+        </p>
       </div>
     )
   },
@@ -1180,6 +1317,50 @@ const docContent: Record<string, { title: string; content: React.ReactNode }> = 
       </div>
     )
   },
+  "vendor-leads-admin": {
+    title: "Vendor Lead Retrieval",
+    content: (
+      <div className="space-y-4">
+        <p>
+          Lead retrieval lets approved vendors scan attendees&apos; name badges at their booth, take notes,
+          and follow up after the event, all through ChiRho so attendee contact details stay protected.
+        </p>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Turning It On</h3>
+        <ol className="list-decimal list-inside space-y-2 text-gray-600 mt-2">
+          <li>Go to your event&apos;s <strong>Vendors</strong> page and click <strong>Lead Retrieval</strong></li>
+          <li>Turn on <strong>Let vendors scan badges for leads</strong></li>
+          <li>Optionally share phone numbers and/or parish and group with vendors. Name and email are always shared</li>
+        </ol>
+        <p>
+          Approved vendors then see a Lead Retrieval card in their vendor portal. Badges need QR codes, so make sure
+          your name tag template shows them.
+        </p>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">How Attendee Info Is Protected</h3>
+        <ul className="list-disc list-inside space-y-2 text-gray-600 mt-2">
+          <li>Scanning a badge at a booth counts as the attendee&apos;s consent to be contacted by that vendor</li>
+          <li>Minors&apos; own contact info is never stored or shared. Their lead shows the group leader (or, for an individual registration, the registration contact)</li>
+          <li>Vendor emails go to the leader, asking them to pass the message on to the family</li>
+          <li>Vendor emails come from a dedicated vendors@chirhoevents.com sender, never your event or Poros addresses, and replies go to the vendor</li>
+          <li>Every email has an unsubscribe link, and vendors can only email until 30 days after the event</li>
+        </ul>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Seeing Everything</h3>
+        <p>The Lead Retrieval page shows:</p>
+        <ul className="list-disc list-inside space-y-2 text-gray-600 mt-2">
+          <li>Totals and a per-vendor breakdown (leads, minors, messages, emails sent)</li>
+          <li>Every message vendors sent, with the full text</li>
+          <li>Every lead, with tags and notes, and an <strong>Export All Leads</strong> CSV</li>
+        </ul>
+        <p>
+          The <strong>Master Event Report</strong> PDF also includes Vendor Leads and Vendor Lead Emails sections,
+          so it&apos;s all part of your final event record.
+        </p>
+      </div>
+    )
+  },
+
   "rapha-medical": {
     title: "Using Rapha for Medical Info",
     content: (
@@ -3205,6 +3386,35 @@ const docContent: Record<string, { title: string; content: React.ReactNode }> = 
           <li>Click <strong>Send Reminders</strong> to email only the people who haven&apos;t responded yet</li>
         </ol>
 
+        <h3 className="text-xl font-semibold text-navy mt-6">Scheduling the Send</h3>
+        <p>
+          You don&apos;t have to be at a computer when the event wraps up. Click{' '}
+          <strong>Schedule Send</strong> at the top of the survey&apos;s page (next to Send Survey),
+          then pick when it goes out:
+        </p>
+        <ul className="list-disc list-inside space-y-2 text-gray-600 mt-2">
+          <li><strong>Send now</strong> — goes out right away</li>
+          <li><strong>When the event ends</strong> — goes out at the event&apos;s end date and time (5:00 PM on the last day if no end time is set). If you change the event&apos;s dates later, the send moves with them</li>
+          <li><strong>At a specific date and time</strong> — any time you choose, in the event&apos;s timezone</li>
+        </ul>
+        <p className="mt-2">
+          A scheduled survey shows a <strong>Scheduled</strong> badge and a banner on its page where
+          you can change or cancel it. It goes to everyone in the audience who is registered at
+          send time, and goes out within about 5 minutes of the time you set. Clicking Send now
+          instead cancels the schedule.
+        </p>
+        <ol className="list-decimal list-inside space-y-2 text-gray-600 mt-2">
+          <li>Add your questions and turn on the audiences you want (participants, group leaders, staff)</li>
+          <li>Click <strong>Schedule Send</strong></li>
+          <li>Choose <strong>When the event ends</strong> or <strong>At a specific date and time</strong> — the window shows the exact time it will send</li>
+          <li>Optionally add a custom note for the email, then click <strong>Schedule</strong></li>
+          <li>To move or stop it, use <strong>Change</strong> or <strong>Cancel</strong> on the blue banner at the top of the survey&apos;s page</li>
+        </ol>
+        <p className="mt-2">
+          Want to see it before it goes out? Use <strong>Send Yourself a Test</strong> further down
+          the page — tests never count toward your results and don&apos;t affect the schedule.
+        </p>
+
         <h3 className="text-xl font-semibold text-navy mt-6">Reaching People Outside Registration</h3>
         <p>
           Not every recipient has to come from a registration record. Each survey&apos;s page has a
@@ -3928,6 +4138,14 @@ const docContent: Record<string, { title: string; content: React.ReactNode }> = 
           <li>Download payment receipts</li>
         </ul>
 
+        <h4 className="text-lg font-medium text-navy mt-4">Lead Retrieval</h4>
+        <ul className="list-disc list-inside space-y-2 text-gray-600 mt-2">
+          <li>Scan attendees&apos; name badges at your booth (when the organizer turns it on)</li>
+          <li>Add tags and notes to each lead</li>
+          <li>Email your leads through ChiRho and download a CSV</li>
+          <li>See <strong>Scanning Badges for Leads</strong> for the details</li>
+        </ul>
+
         <h4 className="text-lg font-medium text-navy mt-4">Logo Upload</h4>
         <ul className="list-disc list-inside space-y-2 text-gray-600 mt-2">
           <li>Upload your business logo</li>
@@ -4005,6 +4223,65 @@ const docContent: Record<string, { title: string; content: React.ReactNode }> = 
     )
   },
 
+  "vendor-leads": {
+    title: "Scanning Badges for Leads",
+    content: (
+      <div className="space-y-4">
+        <p>
+          When the event organizer turns on lead retrieval, your vendor portal gets a lead scanner.
+          Scan the QR code on an attendee&apos;s name badge and they&apos;re added to your lead list.
+          It&apos;s an easy way to keep track of who wants more information, whether that&apos;s
+          about your religious community, a retreat, or something you sell.
+        </p>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Scanning at Your Booth</h3>
+        <ol className="list-decimal list-inside space-y-2 text-gray-600 mt-2">
+          <li>Open your vendor portal and click <strong>Open Lead Scanner</strong></li>
+          <li>Optionally type your name so you know who scanned whom</li>
+          <li>Tap <strong>Scan Badge</strong> and point your phone camera at the badge QR code</li>
+          <li>Tap quick tags like <em>Vocations info</em> or <em>Wants more info</em>, add notes, and save</li>
+          <li>Tap <strong>Scan next badge</strong> for the next visitor</li>
+        </ol>
+        <p>
+          Scanning the same person twice doesn&apos;t create a duplicate. It just opens their existing lead.
+        </p>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Booth Staff</h3>
+        <p>
+          Everyone working your booth can scan on their own phone. Copy the <strong>Booth Staff Link</strong>
+          from the Lead Retrieval card in your portal and send it to them. Booth staff can scan badges and add
+          notes and tags. Only the main vendor contact (signed in with the access code) can download the CSV,
+          email leads, or remove a lead.
+        </p>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">What You Get</h3>
+        <ul className="list-disc list-inside space-y-2 text-gray-600 mt-2">
+          <li>Each lead&apos;s <strong>name and email</strong></li>
+          <li>Phone number and parish/group, only if the organizer chooses to share them</li>
+          <li>Your own tags and notes</li>
+        </ul>
+
+        <div className="bg-amber-50 border-l-4 border-amber-500 p-4 mt-4">
+          <p className="text-sm">
+            <strong>Attendees under 18:</strong> you&apos;ll never see a minor&apos;s own contact information.
+            Their lead lists their group leader instead, and when you email them, ChiRho sends your message to the
+            group leader and asks them to pass it along to the family. If several teens from one group stopped by,
+            their leader gets one email listing all of them.
+          </p>
+        </div>
+
+        <h3 className="text-xl font-semibold text-navy mt-6">Following Up</h3>
+        <ul className="list-disc list-inside space-y-2 text-gray-600 mt-2">
+          <li>Click <strong>Email all leads</strong>, or select some leads first to email just those</li>
+          <li>Emails come from <strong>vendors@chirhoevents.com</strong> under your business name, and replies go straight to your email</li>
+          <li>Each email has an unsubscribe link. Leads who unsubscribe won&apos;t get more emails from you</li>
+          <li>You can email leads until <strong>30 days after the event</strong>, up to 5 sends a day</li>
+          <li>Click <strong>Download CSV</strong> any time to export your full lead list</li>
+        </ul>
+      </div>
+    )
+  },
+
   "vendor-future": {
     title: "Upcoming Vendor Features",
     content: (
@@ -4014,22 +4291,17 @@ const docContent: Record<string, { title: string; content: React.ReactNode }> = 
           we&apos;re working on bringing to ChiRho Events.
         </p>
 
-        <h3 className="text-xl font-semibold text-navy mt-6">Lead Scanning (Coming Soon)</h3>
-        <p>
-          Capture leads directly from event attendees who visit your booth:
-        </p>
-        <ul className="list-disc list-inside space-y-2 text-gray-600 mt-2">
-          <li>Scan attendee badges to capture contact information</li>
-          <li>Add notes about conversations and interests</li>
-          <li>Export leads for follow-up marketing</li>
-          <li>Track engagement metrics</li>
-        </ul>
+        <div className="bg-green-50 border-l-4 border-green-500 p-4">
+          <p className="text-sm">
+            <strong>Now available:</strong> lead scanning. Scan attendee badges at your booth, add notes,
+            then email your leads or download a CSV. See <strong>Scanning Badges for Leads</strong>.
+          </p>
+        </div>
 
         <h3 className="text-xl font-semibold text-navy mt-6">Enhanced Vendor Portal</h3>
         <p>Future portal improvements:</p>
         <ul className="list-disc list-inside space-y-2 text-gray-600 mt-2">
           <li>Real-time booth traffic analytics</li>
-          <li>Attendee messaging capabilities</li>
           <li>Product/service showcase pages</li>
           <li>Appointment scheduling with attendees</li>
         </ul>
@@ -4375,6 +4647,18 @@ export default function DocsPage() {
   const [activeSection, setActiveSection] = useState("overview")
   const [searchQuery, setSearchQuery] = useState("")
 
+  // Deep links (?section=create-event) let emails and other docs open a
+  // specific guide.
+  useEffect(() => {
+    const section = new URLSearchParams(window.location.search).get("section")
+    if (section && docContent[section]) setActiveSection(section)
+  }, [])
+
+  const showSection = (id: string) => {
+    setActiveSection(id)
+    window.history.replaceState(null, "", `/docs?section=${id}`)
+  }
+
   const query = searchQuery.trim().toLowerCase()
 
   const searchResults = query
@@ -4388,7 +4672,7 @@ export default function DocsPage() {
   const currentDoc = docContent[activeSection] || docContent["overview"]
 
   const handleResultClick = (id: string) => {
-    setActiveSection(id)
+    showSection(id)
     setSearchQuery("")
   }
 
@@ -4441,7 +4725,7 @@ export default function DocsPage() {
                     {section.items.map((item) => (
                       <li key={item.id}>
                         <button
-                          onClick={() => setActiveSection(item.id)}
+                          onClick={() => showSection(item.id)}
                           className={`w-full text-left px-3 py-2 text-sm rounded-md transition-colors ${
                             activeSection === item.id
                               ? 'bg-gold/20 text-navy font-medium'

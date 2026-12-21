@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { getCurrentUser, isAdmin } from '@/lib/auth-utils'
 import { getEffectiveOrgId } from '@/lib/get-effective-org'
 import { getClerkUserIdFromHeader } from '@/lib/jwt-auth-helper'
-import { Resend } from 'resend'
+import { Resend } from '@/lib/resend'
 import { logEmail, logEmailFailure } from '@/lib/email-logger'
 import { resolveReplyTo } from '@/lib/email-reply-to'
 import {
@@ -443,7 +443,7 @@ export async function POST(
     const { eventId } = await params
 
     // Auth check
-    const overrideUserId = getClerkUserIdFromHeader(request)
+    const overrideUserId = await getClerkUserIdFromHeader(request)
     const user = await getCurrentUser(overrideUserId)
 
     if (!user || !isAdmin(user)) {
@@ -508,7 +508,7 @@ export async function POST(
     }
 
     const orgName = event.organization.name
-    const supportEmail = event.organization.contactEmail || 'support@chirhoevents.com'
+    const supportEmail = resolveReplyTo(event.settings, event.organization)
     const subject = buildSubject(templateType, event.name, body)
 
     // ── Test mode: send a single preview email ──────────────────────────────

@@ -26,6 +26,7 @@ interface ParticipantForm {
   age: number | null
   gender: string | null
   participantType: ParticipantType | null
+  clergyRoleLabel?: string | null
   formStatus: FormStatus
   formId?: string
   pdfUrl?: string
@@ -89,7 +90,7 @@ export default function LiabilityFormsPage() {
       youth_u18: 'Youth U18',
       youth_o18: 'Youth 18+',
       chaperone: 'Chaperone',
-      priest: 'Clergy'
+      priest: 'Clergy & Religious'
     }
     return labels[type]
   }
@@ -135,27 +136,6 @@ export default function LiabilityFormsPage() {
     }
   }
 
-  const handleResendEmail = async (participantId: string, parentEmail: string | null) => {
-    const email = parentEmail || prompt('Enter email address to send the form link:')
-    if (!email) return
-
-    try {
-      const response = await fetch('/api/group-leader/forms/resend-email', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ participantId, parentEmail: email })
-      })
-      if (response.ok) {
-        alert('Email sent successfully!')
-      } else {
-        alert('Failed to send email')
-      }
-    } catch (error) {
-      console.error('Error resending email:', error)
-      alert('Error sending email')
-    }
-  }
-
   const startEditEmail = (participantId: string, currentEmail: string | null) => {
     setEditingId(participantId)
     setDraftEmail(currentEmail || '')
@@ -176,7 +156,8 @@ export default function LiabilityFormsPage() {
         setEditingId(null)
         fetchForms()
       } else {
-        alert('Failed to send email')
+        const data = await response.json().catch(() => ({}))
+        alert(data.error || 'Failed to send email')
       }
     } catch (error) {
       console.error('Error sending email:', error)
@@ -211,7 +192,14 @@ export default function LiabilityFormsPage() {
 
   const handleBulkEmailReminders = async () => {
     try {
-      const pendingForms = forms.filter(f => f.formStatus === 'pending_parent' || f.formStatus === 'not_started')
+      // Skip the "pending-N" placeholder rows for empty slots — there's no one to email
+      const pendingForms = forms.filter(f =>
+        (f.formStatus === 'pending_parent' || f.formStatus === 'not_started') && !f.id.startsWith('pending-')
+      )
+      if (pendingForms.length === 0) {
+        alert('No pending forms with a parent to remind yet.')
+        return
+      }
       const response = await fetch('/api/group-leader/forms/bulk-email-reminders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -219,11 +207,15 @@ export default function LiabilityFormsPage() {
           participantIds: pendingForms.map(f => f.id)
         })
       })
+      const data = await response.json().catch(() => ({}))
       if (response.ok) {
-        alert(`Sent reminders to ${pendingForms.length} participants!`)
+        alert(`Sent reminders to ${data.count} parent${data.count === 1 ? '' : 's'}!${data.failed ? ` (${data.failed} failed)` : ''}`)
+      } else {
+        alert(`Failed to send reminders${data.error ? `: ${data.error}` : ''}`)
       }
     } catch (error) {
       console.error('Error sending bulk reminders:', error)
+      alert('Error sending reminders')
     }
   }
 
@@ -439,7 +431,7 @@ export default function LiabilityFormsPage() {
                           ? 'bg-[#E8DCC8] text-[#1E3A5F]'
                           : 'bg-gray-100 text-gray-600'
                       }`}>
-                        {getParticipantTypeLabel(form.participantType)}
+                        {form.clergyRoleLabel || getParticipantTypeLabel(form.participantType)}
                       </span>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
@@ -490,13 +482,6 @@ export default function LiabilityFormsPage() {
                               <Download className="h-4 w-4" />
                             </button>
                             <button
-                              onClick={() => handleResendEmail(form.id, form.parentEmail ?? null)}
-                              className="text-[#3B82F6] hover:text-[#2563EB]"
-                              title="Resend Email"
-                            >
-                              <Mail className="h-4 w-4" />
-                            </button>
-                            <button
                               onClick={() => handleDeleteForm(form.id, `${form.firstName} ${form.lastName}`)}
                               className="text-red-600 hover:text-red-800"
                               title="Delete Form"
@@ -504,6 +489,19 @@ export default function LiabilityFormsPage() {
                               <Trash2 className="h-4 w-4" />
                             </button>
                           </>
+                        )}
+                        {/* A "completed" participant with no linked form is an orphan left
+                            behind by a failed submit (the person then resubmitted, creating
+                            a duplicate). There's nothing to view or download, but the group
+                            leader still needs to be able to remove it. */}
+                        {form.formStatus === 'completed' && !form.formId && !form.id.startsWith('pending-') && (
+                          <button
+                            onClick={() => handleDeleteForm(form.id, `${form.firstName ?? ''} ${form.lastName ?? ''}`.trim() || 'this participant')}
+                            className="text-red-600 hover:text-red-800"
+                            title="Delete this entry (no signed form is attached)"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
                         )}
                         {form.formStatus !== 'completed' && form.participantType === 'youth_u18' && !form.id.startsWith('pending-') && (
                           editingId === form.id ? (
@@ -587,7 +585,7 @@ export default function LiabilityFormsPage() {
                 <div>
                   <p className="text-sm text-[#6B7280]">Participant Type</p>
                   <p className="font-medium text-[#1F2937]">
-                    {getParticipantTypeLabel(selectedForm.participantType)}
+                    {selectedForm.clergyRoleLabel || getParticipantTypeLabel(selectedForm.participantType)}
                   </p>
                 </div>
                 <div>

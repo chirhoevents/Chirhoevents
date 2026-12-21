@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useAuth } from '@clerk/nextjs'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -36,7 +36,6 @@ interface FieldOption {
 interface CustomReportBuilderProps {
   eventId: string
   eventName: string
-  organizationId?: string
   groupRegistrationEnabled?: boolean
   individualRegistrationEnabled?: boolean
   open: boolean
@@ -62,10 +61,15 @@ const DATA_SOURCES: Record<string, { label: string; description: string; registr
       { value: 'secondaryContactName', label: 'Secondary Contact Name', category: 'Contact' },
       { value: 'secondaryContactEmail', label: 'Secondary Contact Email', category: 'Contact' },
       { value: 'secondaryContactPhone', label: 'Secondary Contact Phone', category: 'Contact' },
-      { value: 'youthCount', label: 'Youth Count', category: 'Counts' },
-      { value: 'chaperoneCount', label: 'Chaperone Count', category: 'Counts' },
-      { value: 'priestCount', label: 'Priest Count', category: 'Counts' },
-      { value: 'totalParticipants', label: 'Total Participants', category: 'Counts' },
+      { value: 'youthCount', label: 'Youth Registered', category: 'Counts' },
+      { value: 'chaperoneCount', label: 'Chaperones Registered', category: 'Counts' },
+      { value: 'priestCount', label: 'Priests Registered', category: 'Counts' },
+      { value: 'totalParticipants', label: 'Total Registered', category: 'Counts' },
+      { value: 'purchasedYouthCount', label: 'Youth Spots Purchased', category: 'Purchased Spots' },
+      { value: 'purchasedChaperoneCount', label: 'Chaperone Spots Purchased', category: 'Purchased Spots' },
+      { value: 'purchasedClergyCount', label: 'Clergy Spots Purchased', category: 'Purchased Spots' },
+      { value: 'purchasedTotalCount', label: 'Total Spots Purchased', category: 'Purchased Spots' },
+      { value: 'unfilledSpots', label: 'Unfilled Spots', category: 'Purchased Spots' },
       { value: 'housingType', label: 'Housing Type', category: 'Housing' },
       { value: 'smallGroupRoom.buildingName', label: 'Small Group Building', category: 'Housing' },
       { value: 'smallGroupRoom.roomNumber', label: 'Small Group Room', category: 'Housing' },
@@ -76,6 +80,8 @@ const DATA_SOURCES: Record<string, { label: string; description: string; registr
       { value: 'totalAmountDue', label: 'Total Amount Due', category: 'Financial' },
       { value: 'amountPaid', label: 'Amount Paid', category: 'Financial' },
       { value: 'amountRemaining', label: 'Balance Remaining', category: 'Financial' },
+      { value: 'couponCode', label: 'Coupon Code', category: 'Financial' },
+      { value: 'couponDiscount', label: 'Coupon Discount', category: 'Financial' },
       { value: 'createdAt', label: 'Registration Date', category: 'Dates' },
       { value: 'updatedAt', label: 'Last Updated', category: 'Dates' },
     ],
@@ -137,6 +143,8 @@ const DATA_SOURCES: Record<string, { label: string; description: string; registr
       { value: 'paymentStatus', label: 'Payment Status', category: 'Financial' },
       { value: 'totalAmountDue', label: 'Total Amount Due', category: 'Financial' },
       { value: 'amountPaid', label: 'Amount Paid', category: 'Financial' },
+      { value: 'couponCode', label: 'Coupon Code', category: 'Financial' },
+      { value: 'couponDiscount', label: 'Coupon Discount', category: 'Financial' },
       { value: 'emergencyContact1Name', label: 'Emergency Contact Name', category: 'Emergency' },
       { value: 'emergencyContact1Phone', label: 'Emergency Contact Phone', category: 'Emergency' },
       { value: 'emergencyContact1Relation', label: 'Emergency Contact Relation', category: 'Emergency' },
@@ -212,6 +220,8 @@ const DATA_SOURCES: Record<string, { label: string; description: string; registr
       { value: 'totalAmountDue', label: 'Total Amount Due', category: 'Balance' },
       { value: 'amountPaid', label: 'Total Paid', category: 'Balance' },
       { value: 'amountRemaining', label: 'Balance Remaining', category: 'Balance' },
+      { value: 'couponCode', label: 'Coupon Code', category: 'Balance' },
+      { value: 'couponDiscount', label: 'Coupon Discount', category: 'Balance' },
       { value: 'lastPaymentDate', label: 'Last Payment Date', category: 'Dates' },
       { value: 'refundAmount', label: 'Refund Amount', category: 'Refunds' },
       { value: 'refundReason', label: 'Refund Reason', category: 'Refunds' },
@@ -416,7 +426,7 @@ const FILTER_OPTIONS: Record<string, { value: string; label: string; type: 'sele
       { value: 'youth_u18', label: 'Youth (Under 18)' },
       { value: 'youth_o18', label: 'Youth (18+)' },
       { value: 'chaperone', label: 'Chaperone' },
-      { value: 'priest', label: 'Priest/Clergy' },
+      { value: 'priest', label: 'Clergy & Religious (priests, deacons, seminarians, sisters, brothers)' },
     ]},
     { value: 'gender', label: 'Gender', type: 'multiselect', options: [
       { value: 'male', label: 'Male' },
@@ -525,7 +535,7 @@ const FILTER_OPTIONS: Record<string, { value: string; label: string; type: 'sele
       { value: 'youth_u18', label: 'Youth (Under 18)' },
       { value: 'youth_o18', label: 'Youth (18+)' },
       { value: 'chaperone', label: 'Chaperone' },
-      { value: 'priest', label: 'Priest/Clergy' },
+      { value: 'priest', label: 'Clergy & Religious (priests, deacons, seminarians, sisters, brothers)' },
     ]},
   ],
   incidents: [
@@ -587,7 +597,7 @@ const FILTER_OPTIONS: Record<string, { value: string; label: string; type: 'sele
       { value: 'youth_u18', label: 'Youth (Under 18)' },
       { value: 'youth_o18', label: 'Youth (18+)' },
       { value: 'chaperone', label: 'Chaperone' },
-      { value: 'priest', label: 'Priest/Clergy' },
+      { value: 'priest', label: 'Clergy & Religious (priests, deacons, seminarians, sisters, brothers)' },
     ]},
     { value: 'gender', label: 'Gender', type: 'multiselect', options: [
       { value: 'male', label: 'Male' },
@@ -706,7 +716,6 @@ const GROUPING_OPTIONS: Record<string, { value: string; label: string }[]> = {
 export function CustomReportBuilder({
   eventId,
   eventName,
-  organizationId,
   groupRegistrationEnabled = true,
   individualRegistrationEnabled = true,
   open,
@@ -716,6 +725,8 @@ export function CustomReportBuilder({
   const { getToken } = useAuth()
   const [templates, setTemplates] = useState<ReportTemplate[]>([])
   const [selectedTemplate, setSelectedTemplate] = useState<string>('')
+  // Set when a template load changes dataSource, so the reset effect doesn't wipe the loaded settings
+  const skipDataSourceReset = useRef(false)
   const [dataSource, setDataSource] = useState<string>('participants')
   const [catalogQuestions, setCatalogQuestions] = useState<Array<{
     id: string
@@ -862,11 +873,15 @@ export function CustomReportBuilder({
   // Clear report data when data source changes
   useEffect(() => {
     setReportData(null)
-    setSelectedFields([])
-    setFilters({})
-    setGroupBy('none')
-    setSortBy('')
-    setGroupFilterSearch('')
+    if (skipDataSourceReset.current) {
+      skipDataSourceReset.current = false
+    } else {
+      setSelectedFields([])
+      setFilters({})
+      setGroupBy('none')
+      setSortBy('')
+      setGroupFilterSearch('')
+    }
     // Load groups when group-detail is selected
     if (dataSource === 'group-detail') {
       loadAvailableGroups()
@@ -903,10 +918,10 @@ export function CustomReportBuilder({
   }
 
   const loadTemplates = async () => {
-    if (!organizationId) return
     try {
       const token = await getToken()
-      const response = await fetch(`/api/admin/report-templates?organizationId=${organizationId}`, {
+      // Organization is resolved server-side from the auth context
+      const response = await fetch('/api/admin/report-templates', {
         headers: token ? { 'Authorization': `Bearer ${token}` } : {},
       })
       if (response.ok) {
@@ -923,7 +938,9 @@ export function CustomReportBuilder({
     const template = templates.find(t => t.id === templateId)
     if (template) {
       setSelectedTemplate(templateId)
-      setDataSource(template.configuration.dataSource || template.reportType)
+      const newSource = template.configuration.dataSource || template.reportType
+      if (newSource !== dataSource) skipDataSourceReset.current = true
+      setDataSource(newSource)
       setSelectedFields((template.configuration.fields || []).map(remapLegacyField))
       const loadedFilters = template.configuration.filters || {}
       const legacyFilterId = loadedFilters.catalogAnswerFilter?.questionId
@@ -945,10 +962,6 @@ export function CustomReportBuilder({
   const handleSaveTemplate = async () => {
     if (!templateName) {
       alert('Please enter a template name')
-      return
-    }
-    if (!organizationId) {
-      alert('Organization ID is required to save templates')
       return
     }
 
@@ -976,7 +989,6 @@ export function CustomReportBuilder({
         method: selectedTemplate ? 'PUT' : 'POST',
         headers,
         body: JSON.stringify({
-          organizationId,
           name: templateName,
           description: templateDescription,
           reportType: dataSource,

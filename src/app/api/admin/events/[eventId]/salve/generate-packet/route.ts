@@ -3,10 +3,11 @@ import { getCurrentUser } from '@/lib/auth-utils'
 import { prisma } from '@/lib/prisma'
 import { getClerkUserIdFromHeader } from '@/lib/jwt-auth-helper'
 import { hasPermission } from '@/lib/permissions'
+import { countsAsChaperone, getClergyRoleLabel, getRatioGender, isClergyOrReligiousType, resolveParticipantType } from '@/lib/clergy-roles'
 
 // Helper function to check if user can access Salve portal
 async function requireSalveAccess(request: NextRequest, eventId: string) {
-  const overrideUserId = getClerkUserIdFromHeader(request)
+  const overrideUserId = await getClerkUserIdFromHeader(request)
   const user = await getCurrentUser(overrideUserId)
 
   if (!user) {
@@ -242,11 +243,21 @@ export async function POST(
     })
 
     // Calculate invoice totals
-    const youthCount = group.participants.filter(
+    // Bill by the counts the group registered (that's what the invoice total was
+    // built from), not by how many participant rows have been entered so far.
+    // Otherwise a group that hasn't entered everyone yet shows a mystery
+    // "Additional Charges" line equal to the missing people. Fall back to the
+    // participant rows only when the registration has no counts.
+    const rowYouth = group.participants.filter(
       (p: any) => p.participantType !== 'chaperone' && p.participantType !== 'priest'
     ).length
-    const chaperoneCount = group.participants.filter((p: any) => p.participantType === 'chaperone').length
-    const clergyCount = group.participants.filter((p: any) => p.participantType === 'priest').length
+    const rowChaperone = group.participants.filter((p: any) => p.participantType === 'chaperone').length
+    const rowClergy = group.participants.filter((p: any) => p.participantType === 'priest').length
+    const hasRegisteredCounts =
+      (group.youthCount || 0) + (group.chaperoneCount || 0) + (group.priestCount || 0) > 0
+    const youthCount = hasRegisteredCounts ? group.youthCount || 0 : rowYouth
+    const chaperoneCount = hasRegisteredCounts ? group.chaperoneCount || 0 : rowChaperone
+    const clergyCount = hasRegisteredCounts ? group.priestCount || 0 : rowClergy
 
     const youthPrice = Number(eventPricing?.youthRegularPrice || 0)
     const chaperonePrice = Number(eventPricing?.chaperoneRegularPrice || 0)
@@ -334,7 +345,7 @@ export async function POST(
               bedLetter: assignment?.bedNumber
                 ? String.fromCharCode(64 + assignment.bedNumber)
                 : null,
-              participantType: p.participantType,
+              participantType: resolveParticipantType(p.participantType, p.clergyTitle),
             }
           }),
         }
@@ -370,7 +381,7 @@ export async function POST(
             bedLetter: ra.bedNumber
               ? String.fromCharCode(64 + ra.bedNumber)
               : null,
-            participantType: participant.participantType,
+            participantType: resolveParticipantType(participant.participantType, participant.clergyTitle),
           })
         }
       }
@@ -432,18 +443,23 @@ export async function POST(
       participants: {
         total: group.participants.length,
         youth: group.participants.filter(
-          (p: any) => p.participantType !== 'chaperone' && p.participantType !== 'priest'
+          (p: any) => p.participantType !== 'chaperone' && !isClergyOrReligiousType(p.participantType)
         ).length,
-        chaperones: group.participants.filter((p: any) => p.participantType === 'chaperone').length,
-        clergy: group.participants.filter((p: any) => p.participantType === 'priest').length,
+        // Deacons, seminarians, sisters and brothers are chaperones; "clergy" here is priests only.
+        chaperones: group.participants.filter((p: any) => countsAsChaperone(p.participantType, p.clergyTitle)).length,
+        clergy: group.participants.filter(
+          (p: any) => isClergyOrReligiousType(p.participantType) && !countsAsChaperone(p.participantType, p.clergyTitle)
+        ).length,
         list: group.participants.map((p: any) => {
           const assignment = assignmentMap.get(p.id)
           return {
             name: `${p.firstName} ${p.lastName}`,
-            participantType: p.participantType,
+            participantType: resolveParticipantType(p.participantType, p.clergyTitle),
+            roleLabel: getClergyRoleLabel(p.participantType, p.clergyTitle),
             isChaperone: p.participantType === 'chaperone',
-            isClergy: p.participantType === 'priest',
-            gender: p.gender,
+            isClergy: isClergyOrReligiousType(p.participantType),
+            gender: getRatioGender(p.participantType, p.clergyTitle, p.gender),
+            tShirtSize: p.tShirtSize || null,
             housing: assignment
               ? {
                   building: assignment.buildingName,
@@ -566,6 +582,7 @@ export async function POST(
         includeRoster: true,
         includeHousingAssignments: true,
         includeEmergencyContacts: true,
+        includeTshirtSize: false,
         includeInvoice: false,
       },
       generatedAt: new Date(),

@@ -19,11 +19,17 @@ import {
   Shield,
   XCircle,
   AlertTriangle,
+  Tag,
 } from 'lucide-react'
 import Link from 'next/link'
 import { format } from 'date-fns'
+import GroupPizzaCard from '@/components/pizza/GroupPizzaCard'
 import RecordAdditionalPaymentModal from '@/components/admin/RecordAdditionalPaymentModal'
+import RefundModal from '@/components/admin/RefundModal'
+import ApplyCouponModal from '@/components/admin/registrations/ApplyCouponModal'
 import { usePermissions } from '@/hooks/usePermissions'
+import { calculateIndividualPrice, type IndividualPricing } from '@/lib/individual-registration'
+import { getClergyRoleLabel } from '@/lib/clergy-roles'
 
 interface Event {
   id: string
@@ -39,7 +45,7 @@ interface Event {
     onCampusChaperonePrice?: number | null
     offCampusChaperonePrice?: number | null
     dayPassChaperonePrice?: number | null
-  } | null
+  } & IndividualPricing | null
 }
 
 interface IndividualRegistration {
@@ -107,9 +113,17 @@ interface Payment {
   notes?: string | null
 }
 
+interface AppliedCouponInfo {
+  id: string
+  code: string
+  name: string
+  discountApplied: number
+}
+
 interface RegistrationDetailClientProps {
   event: Event
   registration: IndividualRegistration | GroupRegistration
+  coupons?: AppliedCouponInfo[]
   paymentBalance: PaymentBalance | null
   payments: Payment[]
 }
@@ -117,6 +131,7 @@ interface RegistrationDetailClientProps {
 export default function RegistrationDetailClient({
   event,
   registration,
+  coupons = [],
   paymentBalance: initialPaymentBalance,
   payments: initialPayments,
 }: RegistrationDetailClientProps) {
@@ -130,11 +145,28 @@ export default function RegistrationDetailClient({
 
   const [saving, setSaving] = useState(false)
   const [showPaymentModal, setShowPaymentModal] = useState(false)
+  const [showCouponModal, setShowCouponModal] = useState(false)
+  const [couponChanged, setCouponChanged] = useState(false)
   const [paymentBalance, setPaymentBalance] = useState(initialPaymentBalance)
   const [payments, setPayments] = useState(initialPayments)
   const [showCancelModal, setShowCancelModal] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [cancelReason, setCancelReason] = useState('')
+  const [waiveDepositForfeit, setWaiveDepositForfeit] = useState(false)
+  const [showRefundModal, setShowRefundModal] = useState(false)
+  const [suggestedRefund, setSuggestedRefund] = useState(0)
+
+  // Deposits already paid are kept (non-refundable) on cancellation unless the
+  // admin waives the forfeit. Everything paid beyond the deposit is refundable.
+  const amountPaidTotal = paymentBalance ? Number(paymentBalance.amountPaid) : 0
+  const depositPaid = Math.min(
+    amountPaidTotal,
+    payments
+      .filter(p => p.paymentType === 'deposit' && p.paymentStatus === 'succeeded')
+      .reduce((sum, p) => sum + Number(p.amount), 0)
+  )
+  const depositKept = waiveDepositForfeit ? 0 : depositPaid
+  const refundableAmount = Math.max(0, Math.round((amountPaidTotal - depositKept) * 100) / 100)
 
   // Form data for individual registration
   const [formData, setFormData] = useState(() => {
@@ -168,30 +200,36 @@ export default function RegistrationDetailClient({
     return {}
   })
 
-  // Calculate price based on housing type
+  // Preview of the new total after a housing/room change. Same rule the save
+  // uses: add the difference between the old and new option (individual
+  // prices as of when they registered), so coupons and add-ons are kept.
+  const originalPrice = paymentBalance?.totalAmountDue || 0
   const calculatePrice = () => {
-    if (registration.type !== 'individual') return paymentBalance?.totalAmountDue || 0
-    if (!event.pricing) return paymentBalance?.totalAmountDue || 0
+    if (registration.type !== 'individual' || !event.pricing) return originalPrice
 
-    const housingType = formData.housingType
+    const roomFor = (housing: string | null | undefined, room: string | null | undefined) =>
+      housing === 'on_campus' ? room || null : null
+    const oldHousing = registration.housingType
+    const oldRoom = roomFor(oldHousing, registration.roomType)
+    const newHousing = formData.housingType || oldHousing
+    const newRoom = roomFor(newHousing, formData.roomType)
+    if (newHousing === oldHousing && newRoom === oldRoom) return originalPrice
 
-    // Default to youth regular price
-    let basePrice = Number(event.pricing.youthRegularPrice)
-
-    // Adjust based on housing type
-    if (housingType === 'on_campus' && event.pricing.onCampusYouthPrice) {
-      basePrice = Number(event.pricing.onCampusYouthPrice)
-    } else if (housingType === 'off_campus' && event.pricing.offCampusYouthPrice) {
-      basePrice = Number(event.pricing.offCampusYouthPrice)
-    } else if (housingType === 'day_pass' && event.pricing.dayPassYouthPrice) {
-      basePrice = Number(event.pricing.dayPassYouthPrice)
-    }
-
-    return basePrice
+    const priceFor = (housing: string | null, room: string | null) =>
+      calculateIndividualPrice(
+        event.pricing as IndividualPricing,
+        {
+          housingType: housing || 'off_campus',
+          roomType: room,
+          dayPassOptionPrice: registration.dayPassOptionPrice ?? null,
+        },
+        new Date(registration.registeredAt)
+      )
+    const difference = priceFor(newHousing, newRoom) - priceFor(oldHousing, oldRoom)
+    return Math.max(0, Math.round((originalPrice + difference) * 100) / 100)
   }
 
   const currentPrice = calculatePrice()
-  const originalPrice = paymentBalance?.totalAmountDue || 0
   const priceDifference = currentPrice - originalPrice
 
   const handleInputChange = (field: string, value: any) => {
@@ -216,35 +254,18 @@ export default function RegistrationDetailClient({
       )
 
       if (!response.ok) {
-        throw new Error('Failed to update registration')
+        const data = await response.json().catch(() => ({}))
+        throw new Error(data.error || 'Failed to update registration. Please try again.')
       }
 
-      // If price changed, update payment balance
-      if (priceDifference !== 0) {
-        const updateBalanceResponse = await fetch(
-          `/api/admin/registrations/${registration.id}/payment-balance`,
-          {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              registrationType: registration.type,
-              newTotalDue: currentPrice,
-            }),
-          }
-        )
-
-        if (!updateBalanceResponse.ok) {
-          throw new Error('Failed to update payment balance')
-        }
-      }
+      // The save also updates the balance when housing or room changed (and
+      // moves the room spot), so there's no separate balance update here
 
       alert('Registration updated successfully!')
       router.refresh()
     } catch (error) {
       console.error('Error updating registration:', error)
-      alert('Failed to update registration. Please try again.')
+      alert(error instanceof Error ? error.message : 'Failed to update registration. Please try again.')
     } finally {
       setSaving(false)
     }
@@ -264,7 +285,9 @@ export default function RegistrationDetailClient({
           },
           body: JSON.stringify({
             type: registration.type,
-            reason: cancelReason || 'Cancelled by admin',
+            reason:
+              (cancelReason || 'Cancelled by admin') +
+              (depositKept > 0 ? ` (deposit of $${depositKept.toFixed(2)} forfeited)` : ''),
             // Soft cancel: mark the row as cancelled, restore capacity, keep
             // payments / liability forms / participants intact. The row still
             // shows up in the "Cancelled" tab but is excluded from bulk email
@@ -286,16 +309,14 @@ export default function RegistrationDetailClient({
       // Close modal and show success message
       setShowCancelModal(false)
 
-      // Determine where to redirect based on if there's a refund needed
-      const hasPayments = paymentBalance && paymentBalance.amountPaid > 0
-
-      if (hasPayments) {
-        // Redirect to refund page
-        alert(`Registration cancelled successfully!\n\n${result.capacityRestored} spot(s) restored to event capacity.\n\nRedirecting to process refund...`)
-        router.push(`/dashboard/admin/events/${event.id}/registrations?refund=${registration.id}&amount=${paymentBalance.amountPaid}&type=${registration.type}`)
+      if (refundableAmount > 0) {
+        // Open the refund form pre-filled with what is actually refundable
+        // (amount paid minus any forfeited deposit).
+        setSuggestedRefund(refundableAmount)
+        setShowRefundModal(true)
+        alert(`Registration cancelled successfully!\n\n${result.capacityRestored} spot(s) restored to event capacity.${depositKept > 0 ? `\n\n$${depositKept.toFixed(2)} deposit kept (non-refundable).` : ''}\n\nA refund of $${refundableAmount.toFixed(2)} is suggested. You can adjust or close the refund form.`)
       } else {
-        // No refund needed, just go back to registrations
-        alert(`Registration cancelled successfully!\n\n${result.capacityRestored} spot(s) restored to event capacity.`)
+        alert(`Registration cancelled successfully!\n\n${result.capacityRestored} spot(s) restored to event capacity.${depositKept > 0 ? `\n\n$${depositKept.toFixed(2)} deposit kept (non-refundable); no refund due.` : ''}`)
         router.push(`/dashboard/admin/events/${event.id}/registrations`)
       }
     } catch (error) {
@@ -335,12 +356,30 @@ export default function RegistrationDetailClient({
               <p><strong>Registration:</strong> {registrationName}</p>
               <p><strong>Type:</strong> {registration.type === 'group' ? 'Group' : 'Individual'}</p>
               <p><strong>Spots to restore:</strong> {participantCount}</p>
-              {paymentBalance && paymentBalance.amountPaid > 0 && (
-                <p className="text-orange-600 font-medium">
-                  <strong>Refund needed:</strong> ${paymentBalance.amountPaid.toFixed(2)}
-                </p>
+              {amountPaidTotal > 0 && (
+                <>
+                  <p><strong>Amount paid:</strong> ${amountPaidTotal.toFixed(2)}</p>
+                  {depositPaid > 0 && (
+                    <p className={waiveDepositForfeit ? 'text-gray-400 line-through' : 'text-red-600'}>
+                      <strong>Deposit kept (non-refundable):</strong> ${depositPaid.toFixed(2)}
+                    </p>
+                  )}
+                  <p className="text-orange-600 font-medium">
+                    <strong>Suggested refund:</strong> ${refundableAmount.toFixed(2)}
+                  </p>
+                </>
               )}
             </div>
+            {depositPaid > 0 && (
+              <label className="flex items-center gap-2 mt-3 text-sm text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={waiveDepositForfeit}
+                  onChange={(e) => setWaiveDepositForfeit(e.target.checked)}
+                />
+                Waive deposit forfeit (refund the deposit too)
+              </label>
+            )}
           </div>
 
           <div className="mb-4">
@@ -459,6 +498,8 @@ export default function RegistrationDetailClient({
                   </CardContent>
                 </Card>
 
+                <GroupPizzaCard eventId={event.id} groupRegistrationId={registration.id} />
+
                 {/* Participants List */}
                 {registration.participants && registration.participants.length > 0 && (
                   <Card>
@@ -480,7 +521,8 @@ export default function RegistrationDetailClient({
                                 <div className="flex gap-4 mt-1 text-sm text-gray-600">
                                   <span>Age: {participant.age}</span>
                                   <span className="capitalize">
-                                    {participant.participantType?.replace(/_/g, ' ')}
+                                    {getClergyRoleLabel(participant.participantType, participant.clergyTitle) ||
+                                      participant.participantType?.replace(/_/g, ' ')}
                                   </span>
                                   {participant.gender && (
                                     <span className="capitalize">{participant.gender}</span>
@@ -575,6 +617,17 @@ export default function RegistrationDetailClient({
                                 ${paymentBalance.amountPaid.toFixed(2)}
                               </span>
                             </div>
+                            {coupons.map((c) => (
+                              <div key={c.id} className="flex justify-between text-sm">
+                                <span className="text-gray-600 flex items-center gap-1">
+                                  <Tag className="h-3 w-3" />
+                                  Coupon <span className="font-mono">{c.code}</span>
+                                </span>
+                                <span className="font-medium text-green-600">
+                                  -${c.discountApplied.toFixed(2)}
+                                </span>
+                              </div>
+                            ))}
                             {paymentBalance.lateFeesApplied > 0 && (
                               <div className="flex justify-between text-sm">
                                 <span className="text-gray-600">Late Fees</span>
@@ -607,6 +660,17 @@ export default function RegistrationDetailClient({
                               {paymentBalance.paymentStatus.replace(/_/g, ' ').toUpperCase()}
                             </Badge>
                           </div>
+
+                          {canProcessPayments && (
+                            <Button
+                              variant="outline"
+                              onClick={() => setShowCouponModal(true)}
+                              className="w-full"
+                            >
+                              <Tag className="h-4 w-4 mr-2" />
+                              Apply Coupon
+                            </Button>
+                          )}
 
                           {canProcessPayments && (
                             <Button
@@ -654,6 +718,20 @@ export default function RegistrationDetailClient({
           </div>
         </div>
 
+        {/* Coupon Modal - only for users with payment permissions */}
+        {canProcessPayments && showCouponModal && paymentBalance && (
+          <ApplyCouponModal
+            isOpen={showCouponModal}
+            onClose={() => {
+              setShowCouponModal(false)
+              // Totals live in component state, so reload to show the new ones
+              if (couponChanged) window.location.reload()
+            }}
+            target={{ id: registration.id, type: 'group', name: registration.groupName }}
+            onChanged={() => setCouponChanged(true)}
+          />
+        )}
+
         {/* Payment Modal - only for users with payment permissions */}
         {canProcessPayments && (
           <RecordAdditionalPaymentModal
@@ -672,6 +750,19 @@ export default function RegistrationDetailClient({
 
         {/* Cancel Confirmation Modal */}
         <CancelConfirmationModal />
+        <RefundModal
+          isOpen={showRefundModal}
+          onClose={() => {
+            setShowRefundModal(false)
+            router.push(`/dashboard/admin/events/${event.id}/registrations`)
+          }}
+          registrationId={registration.id}
+          registrationType={registration.type}
+          currentBalance={paymentBalance ? Number(paymentBalance.amountRemaining) : 0}
+          amountPaid={amountPaidTotal}
+          suggestedAmount={suggestedRefund}
+          onRefundProcessed={() => setShowRefundModal(false)}
+        />
       </div>
     )
   }
@@ -912,6 +1003,12 @@ export default function RegistrationDetailClient({
                       />
                     </div>
                   )}
+
+                  {registration.includesMealPackage && (
+                    <p className="text-sm text-gray-700">
+                      <strong>Meal package:</strong> Included
+                    </p>
+                  )}
                 </CardContent>
               </Card>
 
@@ -1123,6 +1220,17 @@ export default function RegistrationDetailClient({
                           ${paymentBalance?.amountPaid.toFixed(2)}
                         </span>
                       </div>
+                      {coupons.map((c) => (
+                        <div key={c.id} className="flex justify-between">
+                          <span className="text-gray-600 flex items-center gap-1">
+                            <Tag className="h-3 w-3" />
+                            Coupon <span className="font-mono">{c.code}</span>:
+                          </span>
+                          <span className="font-mono text-green-600 font-semibold">
+                            -${c.discountApplied.toFixed(2)}
+                          </span>
+                        </div>
+                      ))}
                       <div className="flex justify-between border-t pt-3">
                         <span className="font-semibold">Balance Remaining:</span>
                         <span className="font-mono text-orange-600 font-semibold">
@@ -1130,6 +1238,17 @@ export default function RegistrationDetailClient({
                         </span>
                       </div>
                     </div>
+
+                    {canProcessPayments && paymentBalance && (
+                      <Button
+                        variant="outline"
+                        onClick={() => setShowCouponModal(true)}
+                        className="w-full"
+                      >
+                        <Tag className="h-4 w-4 mr-2" />
+                        Apply Coupon
+                      </Button>
+                    )}
 
                     {canProcessPayments && (
                       <Button
@@ -1236,8 +1355,39 @@ export default function RegistrationDetailClient({
         />
       )}
 
+      {/* Coupon Modal - only for users with payment permissions */}
+      {canProcessPayments && showCouponModal && paymentBalance && (
+        <ApplyCouponModal
+          isOpen={showCouponModal}
+          onClose={() => {
+            setShowCouponModal(false)
+            // Totals live in component state, so reload to show the new ones
+            if (couponChanged) window.location.reload()
+          }}
+          target={{
+            id: registration.id,
+            type: 'individual',
+            name: `${registration.firstName} ${registration.lastName}`,
+          }}
+          onChanged={() => setCouponChanged(true)}
+        />
+      )}
+
       {/* Cancel Confirmation Modal */}
       <CancelConfirmationModal />
+      <RefundModal
+        isOpen={showRefundModal}
+        onClose={() => {
+          setShowRefundModal(false)
+          router.push(`/dashboard/admin/events/${event.id}/registrations`)
+        }}
+        registrationId={registration.id}
+        registrationType={registration.type}
+        currentBalance={paymentBalance ? Number(paymentBalance.amountRemaining) : 0}
+        amountPaid={amountPaidTotal}
+        suggestedAmount={suggestedRefund}
+        onRefundProcessed={() => setShowRefundModal(false)}
+      />
     </div>
   )
 }

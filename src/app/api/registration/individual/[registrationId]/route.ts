@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
+import { eventOffersHousing } from '@/lib/individual-registration'
 
 export async function GET(
   request: NextRequest,
@@ -20,6 +21,11 @@ export async function GET(
             settings: {
               select: {
                 liabilityFormsRequiredIndividual: true,
+                porosHousingEnabled: true,
+                singleRoomLabel: true,
+                doubleRoomLabel: true,
+                tripleRoomLabel: true,
+                quadRoomLabel: true,
                 contactEmail: true,
                 contactPhone: true,
               },
@@ -35,6 +41,7 @@ export async function GET(
             },
           },
         },
+        dayPassOption: { select: { name: true } },
       },
     })
 
@@ -60,13 +67,29 @@ export async function GET(
 
     return NextResponse.json({
       id: registration.id,
+      eventId: registration.eventId,
       firstName: registration.firstName,
       lastName: registration.lastName,
       email: registration.email,
       age: registration.age,
       qrCode: registration.qrCode,
+      ticketType: registration.ticketType,
       housingType: registration.housingType,
       roomType: registration.roomType,
+      housingOffered: eventOffersHousing(
+        registration.event.settings,
+        registration.event.startDate,
+        registration.event.endDate
+      ),
+      dayPassName: registration.dayPassOption?.name ?? null,
+      includesMealPackage: registration.includesMealPackage,
+      // The organizer's custom room names
+      roomLabels: {
+        singleRoomLabel: registration.event.settings?.singleRoomLabel ?? null,
+        doubleRoomLabel: registration.event.settings?.doubleRoomLabel ?? null,
+        tripleRoomLabel: registration.event.settings?.tripleRoomLabel ?? null,
+        quadRoomLabel: registration.event.settings?.quadRoomLabel ?? null,
+      },
       eventName: registration.event.name,
       totalAmount: paymentBalance?.totalAmountDue || 0,
       amountPaid: paymentBalance?.amountPaid || 0,

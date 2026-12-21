@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { checkGroupParticipantCapacity } from '@/lib/group-participant-capacity'
+import { hasEventEnded, EVENT_ENDED_FORM_MESSAGE } from '@/lib/event-ended'
 
 export async function POST(request: NextRequest) {
   try {
@@ -19,10 +20,64 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           error: 'vendor_code',
-          message: 'That looks like a vendor registration code, not a liability form code. Your liability form code starts with STF- and was sent in your staff registration confirmation email.',
+          message:
+            'That is a vendor code, not a liability form code. ' +
+            'VND- is the code you give your booth staff, and VNDACC- is your private vendor portal login. ' +
+            'Your liability form code starts with VNDPOR- (vendor contact) or STF- (booth staff), and is in your approval or registration email.',
         },
         { status: 400 }
       )
+    }
+
+    // Vendor contact liability code (VNDPOR- prefix, issued at vendor approval)
+    if (access_code.startsWith('VNDPOR-')) {
+      const vendorRegistration = await prisma.vendorRegistration.findUnique({
+        where: { porosAccessCode: access_code },
+        include: {
+          event: {
+            include: {
+              settings: true,
+            },
+          },
+        },
+      })
+
+      if (!vendorRegistration) {
+        return NextResponse.json(
+          { error: 'Invalid access code. Please check and try again.' },
+          { status: 404 }
+        )
+      }
+
+      if (vendorRegistration.status !== 'approved') {
+        return NextResponse.json(
+          { error: 'This vendor registration is not approved, so its liability form is not available.' },
+          { status: 400 }
+        )
+      }
+
+      if (hasEventEnded(vendorRegistration.event)) {
+        return NextResponse.json({ error: EVENT_ENDED_FORM_MESSAGE }, { status: 410 })
+      }
+
+      const vStart = new Date(vendorRegistration.event.startDate)
+      const vEnd = new Date(vendorRegistration.event.endDate)
+      const fmt = (d: Date) =>
+        d.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: 'numeric' })
+
+      return NextResponse.json({
+        success: true,
+        registrationType: 'vendor',
+        vendorId: vendorRegistration.id,
+        vendorName: `${vendorRegistration.contactFirstName} ${vendorRegistration.contactLastName}`,
+        businessName: vendorRegistration.businessName,
+        vendorEmail: vendorRegistration.email,
+        eventId: vendorRegistration.event.id,
+        eventName: vendorRegistration.event.name,
+        eventDates: `${fmt(vStart)} - ${fmt(vEnd)}`,
+        autoFormType: 'youth_o18_chaperone',
+        formCompleted: !!vendorRegistration.liabilityFormId,
+      })
     }
 
     // Check if this is an individual registration code (starts with "IND-")
@@ -41,6 +96,8 @@ export async function POST(request: NextRequest) {
               id: true,
               completed: true,
               formType: true,
+              parentToken: true,
+              parentTokenExpiresAt: true,
             },
           },
         },
@@ -63,9 +120,24 @@ export async function POST(request: NextRequest) {
         )
       }
 
+      if (hasEventEnded(individualRegistration.event)) {
+        return NextResponse.json({ error: EVENT_ENDED_FORM_MESSAGE }, { status: 410 })
+      }
+
       // Check if form is already completed
       const existingForm = individualRegistration.liabilityForms[0]
       const formCompleted = existingForm?.completed ?? false
+
+      // A minor's registration is step 1 of the youth form; when the parent
+      // link from registration is still valid, send them straight to step 2.
+      const parentToken =
+        existingForm &&
+        !formCompleted &&
+        existingForm.formType === 'youth_u18' &&
+        existingForm.parentToken &&
+        (!existingForm.parentTokenExpiresAt || existingForm.parentTokenExpiresAt > new Date())
+          ? existingForm.parentToken
+          : null
 
       // Format event dates
       const startDate = new Date(individualRegistration.event.startDate)
@@ -93,6 +165,7 @@ export async function POST(request: NextRequest) {
         eventDates,
         formCompleted,
         existingFormId: existingForm?.id || null,
+        parentToken,
         // For individuals, we auto-determine form type based on age
         // No role selection needed
         autoFormType: individualRegistration.age && individualRegistration.age < 18 ? 'youth_u18' : 'youth_o18_chaperone',
@@ -129,6 +202,10 @@ export async function POST(request: NextRequest) {
           { error: 'Liability forms are not required for this event.' },
           { status: 400 }
         )
+      }
+
+      if (hasEventEnded(staffRegistration.event)) {
+        return NextResponse.json({ error: EVENT_ENDED_FORM_MESSAGE }, { status: 410 })
       }
 
       const startDate = new Date(staffRegistration.event.startDate)
@@ -177,6 +254,10 @@ export async function POST(request: NextRequest) {
         { error: 'Invalid access code. Please check and try again.' },
         { status: 404 }
       )
+    }
+
+    if (hasEventEnded(groupRegistration.event)) {
+      return NextResponse.json({ error: EVENT_ENDED_FORM_MESSAGE }, { status: 410 })
     }
 
     // Calculate forms completed

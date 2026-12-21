@@ -11,7 +11,7 @@ export async function GET(
   try {
     const { registrationId } = await params
     // Try to get userId from JWT token in Authorization header
-    const overrideUserId = getClerkUserIdFromHeader(request)
+    const overrideUserId = await getClerkUserIdFromHeader(request)
     const user = await getCurrentUser(overrideUserId)
 
     if (!user || !isAdmin(user)) {
@@ -69,6 +69,7 @@ async function getGroupRegistration(registrationId: string, organizationId: stri
           age: true,
           gender: true,
           participantType: true,
+          clergyTitle: true,
           tShirtSize: true,
           liabilityFormCompleted: true,
           liabilityFormUrl: true,

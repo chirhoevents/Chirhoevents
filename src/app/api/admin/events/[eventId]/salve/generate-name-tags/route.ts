@@ -4,9 +4,12 @@ import { prisma } from '@/lib/prisma'
 import { generateParticipantQRCode, generateIndividualRegistrationQRCode } from '@/lib/qr-code'
 import { getClerkUserIdFromHeader } from '@/lib/jwt-auth-helper'
 import { hasPermission } from '@/lib/permissions'
+import { isClergyOrReligiousType, resolveParticipantType } from '@/lib/clergy-roles'
+import { nameTagName } from '@/lib/name-tag-name'
+import { hasRealMedicalText } from '@/lib/medical-info'
 
 async function requireSalveAccess(request: NextRequest, eventId: string) {
-  const overrideUserId = getClerkUserIdFromHeader(request)
+  const overrideUserId = await getClerkUserIdFromHeader(request)
   const user = await getCurrentUser(overrideUserId)
 
   if (!user) throw new Error('Unauthorized')
@@ -53,6 +56,7 @@ const DEFAULT_TEMPLATE = {
   thermalMode: false,
   showBackPanel: true,
   backPanelColorMode: 'color',
+  showAllergyBar: false,
 }
 
 const MEAL_COLOR_HEX: Record<string, string> = {
@@ -69,6 +73,115 @@ const MEAL_COLOR_HEX: Record<string, string> = {
 
 function mealHex(color: string): string {
   return MEAL_COLOR_HEX[color.toLowerCase()] ?? '#6b7280'
+}
+
+type BadgeMealColor = { name: string; hex: string }
+
+// Meal colors are assigned on the Poros "Meal Colors" page, which writes
+// MealGroupAssignment rows (custom name + hex per MealGroup). Older events
+// used the plain-string MealColorAssignment table, so fall back to it for
+// any group without a meal group assignment.
+async function groupMealColors(eventId: string, groupIds: string[]): Promise<Map<string, BadgeMealColor>> {
+  const map = new Map<string, BadgeMealColor>()
+  if (groupIds.length === 0) return map
+
+  const [mealGroupAssignments, legacyAssignments] = await Promise.all([
+    prisma.mealGroupAssignment.findMany({
+      where: { groupRegistrationId: { in: groupIds }, mealGroup: { eventId } },
+      include: { mealGroup: { select: { name: true, colorHex: true } } },
+    }),
+    prisma.mealColorAssignment.findMany({
+      where: { groupRegistrationId: { in: groupIds } },
+    }),
+  ])
+
+  for (const mga of mealGroupAssignments as any[]) {
+    if (mga.groupRegistrationId) {
+      map.set(mga.groupRegistrationId, { name: mga.mealGroup.name, hex: mga.mealGroup.colorHex })
+    }
+  }
+  for (const mca of legacyAssignments as any[]) {
+    if (mca.groupRegistrationId && !map.has(mca.groupRegistrationId)) {
+      map.set(mca.groupRegistrationId, { name: mca.color, hex: mealHex(mca.color) })
+    }
+  }
+  return map
+}
+
+async function individualMealColors(eventId: string, registrationIds: string[]): Promise<Map<string, BadgeMealColor>> {
+  const map = new Map<string, BadgeMealColor>()
+  if (registrationIds.length === 0) return map
+
+  const assignments = await prisma.mealGroupAssignment.findMany({
+    where: { individualRegistrationId: { in: registrationIds }, mealGroup: { eventId } },
+    include: { mealGroup: { select: { name: true, colorHex: true } } },
+  })
+  for (const mga of assignments as any[]) {
+    if (mga.individualRegistrationId) {
+      map.set(mga.individualRegistrationId, { name: mga.mealGroup.name, hex: mga.mealGroup.colorHex })
+    }
+  }
+  return map
+}
+
+// The purple allergy bar is opt-in per template. Only look up forms (and only
+// ever send a yes/no, never the allergy itself) when it's turned on.
+function allergyBarOn(templateConfig: any): boolean {
+  return templateConfig?.showAllergyBar === true
+}
+
+// Set of owner ids (participant / individual registration) whose liability
+// form lists a real allergy. "None", "N/A" and blanks don't count.
+function allergyOwnerIds(forms: { ownerId: string | null; allergies: string | null }[]): Set<string> {
+  const ids = new Set<string>()
+  for (const f of forms) {
+    if (f.ownerId && hasRealMedicalText(f.allergies)) ids.add(f.ownerId)
+  }
+  return ids
+}
+
+// Housing resolves the same way the welcome packet does: a participant's own
+// bed first, then the group-level rooms from the Poros Housing tab
+// (RoomAssignment rows with a groupRegistrationId and no participantId), then
+// rooms handed to the group on the Group Allocations tab
+// (Room.allocatedToGroupId). Group rooms are matched to the participant's
+// gender using the notes the assign route writes ("female housing
+// assignment"), else the room's own gender.
+function groupAssignmentGender(a: any): 'male' | 'female' | null {
+  const fromNotes = /^(male|female)\b/i.exec(a.notes ?? '')?.[1]?.toLowerCase()
+  if (fromNotes === 'male' || fromNotes === 'female') return fromNotes
+  if (a.room.gender === 'male' || a.room.gender === 'female') return a.room.gender
+  return null
+}
+
+// Every room the group was given for this participant's gender (falling back
+// to mixed rooms), as "Building Room" — joined if the block spans rooms.
+function groupHousingFor(groupAssignments: any[], gender: string | null) {
+  const g = gender?.toLowerCase()
+  const forGender = groupAssignments.filter((a) => groupAssignmentGender(a) === g)
+  const rooms = forGender.length
+    ? forGender
+    : groupAssignments.filter((a) => groupAssignmentGender(a) === null)
+  if (rooms.length === 0) return null
+  const first = rooms[0].room
+  return {
+    building: first.building.name,
+    room: first.roomNumber,
+    bed: null,
+    fullLocation: rooms.map((a) => `${a.room.building.name} ${a.room.roomNumber}`).join(' / '),
+  }
+}
+
+// Off-campus and day-pass groups get no room, but the badge still says where
+// they stay so the housing slot isn't just blank.
+const NO_ROOM_LABELS: Record<string, string> = {
+  off_campus: 'Off-Campus',
+  day_pass: 'Day Pass',
+}
+
+function noRoomHousing(housingType: string | null | undefined) {
+  const label = housingType ? NO_ROOM_LABELS[housingType] : undefined
+  return label ? { building: label, room: '', bed: null, fullLocation: label } : null
 }
 
 function bedLetter(bedNumber: number | null): string | null {
@@ -105,7 +218,10 @@ export async function POST(
         template = await prisma.nameTagTemplate.findUnique({ where: { eventId } })
       }
     }
-    const templateConfig: any = templateOverride || template?.settingsJson || template || DEFAULT_TEMPLATE
+    const templateConfig: any = templateOverride
+      || (template?.settingsJson ? { ...DEFAULT_TEMPLATE, ...(template.settingsJson as any) } : null)
+      || template
+      || DEFAULT_TEMPLATE
 
     // -----------------------------------------------------------------------
     // Dispatch by registration type
@@ -200,7 +316,7 @@ async function generateGroupNameTags(
 
   const participants = await prisma.participant.findMany({
     where,
-    include: { groupRegistration: { select: { groupName: true, dioceseName: true } } },
+    include: { groupRegistration: { select: { groupName: true, dioceseName: true, housingType: true } } },
     orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
   })
 
@@ -209,15 +325,53 @@ async function generateGroupNameTags(
   const idList = participants.map((p: any) => p.id)
   const groupIds = [...new Set(participants.map((p: any) => p.groupRegistrationId))]
 
-  const [roomAssignments, mealColorAssignments] = await Promise.all([
+  const [roomAssignments, groupRoomAssignments, allocatedRooms, mealColorMap, allergyForms] = await Promise.all([
     prisma.roomAssignment.findMany({
       where: { participantId: { in: idList } },
       include: { room: { include: { building: { select: { name: true } } } } },
     }),
-    prisma.mealColorAssignment.findMany({
-      where: { groupRegistrationId: { in: groupIds } },
+    prisma.roomAssignment.findMany({
+      where: {
+        groupRegistrationId: { in: groupIds as string[] },
+        participantId: null,
+        room: { roomPurpose: { in: ['housing', 'both'] }, building: { eventId } },
+      },
+      include: { room: { include: { building: { select: { name: true } } } } },
+      orderBy: { assignedAt: 'asc' },
     }),
+    prisma.room.findMany({
+      where: {
+        allocatedToGroupId: { in: groupIds as string[] },
+        roomPurpose: { in: ['housing', 'both'] },
+        building: { eventId },
+      },
+      include: { building: { select: { name: true } } },
+      orderBy: [{ building: { name: 'asc' } }, { roomNumber: 'asc' }],
+    }),
+    groupMealColors(eventId, groupIds as string[]),
+    allergyBarOn(templateConfig)
+      ? prisma.liabilityForm.findMany({
+          where: { participantId: { in: idList } },
+          select: { participantId: true, allergies: true },
+        })
+      : Promise.resolve([]),
   ])
+  const withAllergy = allergyOwnerIds(
+    allergyForms.map((f: any) => ({ ownerId: f.participantId, allergies: f.allergies }))
+  )
+
+  const groupRoomMap = new Map<string, any[]>()
+  for (const a of groupRoomAssignments as any[]) {
+    const list = groupRoomMap.get(a.groupRegistrationId) ?? []
+    list.push(a)
+    groupRoomMap.set(a.groupRegistrationId, list)
+  }
+  const allocatedRoomMap = new Map<string, any[]>()
+  for (const room of allocatedRooms as any[]) {
+    const list = allocatedRoomMap.get(room.allocatedToGroupId) ?? []
+    list.push({ room, notes: null })
+    allocatedRoomMap.set(room.allocatedToGroupId, list)
+  }
 
   const assignmentMap = new Map(
     roomAssignments.map((ra: any) => [
@@ -225,15 +379,11 @@ async function generateGroupNameTags(
       { buildingName: ra.room.building.name, roomNumber: ra.room.roomNumber, bedNumber: ra.bedNumber },
     ])
   )
-  const mealColorMap = new Map(
-    mealColorAssignments.map((mca: any) => [mca.groupRegistrationId, mca.color])
-  )
 
   return Promise.all(
     participants.map(async (p: any) => {
       const assignment = assignmentMap.get(p.id) as any
       const bed = assignment ? bedLetter(assignment.bedNumber) : null
-      const mealColor = mealColorMap.get(p.groupRegistrationId) as string | undefined
 
       let qrCode = p.qrCode
       if (!qrCode) {
@@ -245,16 +395,19 @@ async function generateGroupNameTags(
         } catch {}
       }
 
+      const isClergy = isClergyOrReligiousType(p.participantType)
+
       return {
         participantId: p.id,
-        firstName: p.firstName,
-        lastName: p.lastName,
-        fullName: `${p.firstName} ${p.lastName}`,
+        // Preferred name (e.g. a Sister's religious name) over the legal name.
+        ...nameTagName(p.firstName, p.lastName, p.preferredName, isClergy),
         groupName: p.groupRegistration.groupName,
         diocese: p.groupRegistration.dioceseName,
-        participantType: p.participantType,
+        // Sisters/brothers/seminarians/deacons are stored as 'priest' + a title;
+        // resolve so the badge reads "Sister", not "Priest".
+        participantType: resolveParticipantType(p.participantType, p.clergyTitle),
         isChaperone: p.participantType === 'chaperone',
-        isClergy: p.participantType === 'priest',
+        isClergy,
         housing: assignment
           ? {
               building: assignment.buildingName,
@@ -262,9 +415,12 @@ async function generateGroupNameTags(
               bed,
               fullLocation: `${assignment.buildingName} ${assignment.roomNumber}${bed ? ` - Bed ${bed}` : ''}`,
             }
-          : null,
-        mealColor: mealColor ? { name: mealColor, hex: mealHex(mealColor) } : null,
+          : groupHousingFor(groupRoomMap.get(p.groupRegistrationId) ?? [], p.gender)
+            ?? groupHousingFor(allocatedRoomMap.get(p.groupRegistrationId) ?? [], p.gender)
+            ?? noRoomHousing(p.groupRegistration.housingType),
+        mealColor: mealColorMap.get(p.groupRegistrationId) ?? null,
         qrCode: qrCode || null,
+        hasAllergy: withAllergy.has(p.id),
         template: templateConfig,
       }
     })
@@ -293,6 +449,38 @@ async function generateIndividualNameTags(
     orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
   })
 
+  const regIds = registrations.map((r: any) => r.id)
+  const [mealColorMap, roomAssignments] = await Promise.all([
+    individualMealColors(eventId, regIds),
+    prisma.roomAssignment.findMany({
+      where: { individualRegistrationId: { in: regIds } },
+      include: { room: { include: { building: { select: { name: true } } } } },
+    }),
+  ])
+  const housingMap = new Map(
+    roomAssignments.map((ra: any) => {
+      const bed = bedLetter(ra.bedNumber)
+      return [
+        ra.individualRegistrationId,
+        {
+          building: ra.room.building.name,
+          room: ra.room.roomNumber,
+          bed,
+          fullLocation: `${ra.room.building.name} ${ra.room.roomNumber}${bed ? ` - Bed ${bed}` : ''}`,
+        },
+      ]
+    })
+  )
+
+  const withAllergy = allergyBarOn(templateConfig)
+    ? allergyOwnerIds(
+        (await prisma.liabilityForm.findMany({
+          where: { individualRegistrationId: { in: registrations.map((r: any) => r.id) } },
+          select: { individualRegistrationId: true, allergies: true },
+        })).map((f: any) => ({ ownerId: f.individualRegistrationId, allergies: f.allergies }))
+      )
+    : new Set<string>()
+
   return Promise.all(
     registrations.map(async (reg: any) => {
       let qrCode = reg.qrCode
@@ -308,17 +496,16 @@ async function generateIndividualNameTags(
 
       return {
         participantId: reg.id,
-        firstName: reg.firstName,
-        lastName: reg.lastName,
-        fullName: `${reg.firstName} ${reg.lastName}`,
+        ...nameTagName(reg.firstName, reg.lastName, reg.preferredName),
         groupName: 'Individual Registrant',
         diocese: null,
         participantType: 'individual',
         isChaperone: false,
         isClergy: false,
-        housing: null,
-        mealColor: null,
+        housing: housingMap.get(reg.id) ?? noRoomHousing(reg.housingType),
+        mealColor: mealColorMap.get(reg.id) ?? null,
         qrCode: qrCode || null,
+        hasAllergy: withAllergy.has(reg.id),
         template: templateConfig,
       }
     })
@@ -345,6 +532,7 @@ async function generateStaffNameTags(
   const staffMembers = await prisma.staffRegistration.findMany({
     where: { id: { in: ids }, eventId },
     orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
+    include: allergyBarOn(templateConfig) ? { liabilityForm: { select: { allergies: true } } } : undefined,
   })
 
   return Promise.all(
@@ -372,6 +560,7 @@ async function generateStaffNameTags(
         housing: null,
         mealColor: null,
         qrCode: qrCode || null,
+        hasAllergy: hasRealMedicalText(staff.liabilityForm?.allergies),
         template: templateConfig,
       }
     })
@@ -396,6 +585,7 @@ async function generateVendorNameTags(
   const vendors = await prisma.vendorRegistration.findMany({
     where: { id: { in: ids }, eventId, status: 'approved' },
     orderBy: [{ businessName: 'asc' }],
+    include: allergyBarOn(templateConfig) ? { liabilityForm: { select: { allergies: true } } } : undefined,
   })
 
   return Promise.all(
@@ -418,6 +608,7 @@ async function generateVendorNameTags(
         housing: null,
         mealColor: null,
         qrCode,
+        hasAllergy: hasRealMedicalText(vendor.liabilityForm?.allergies),
         template: templateConfig,
       }
     })

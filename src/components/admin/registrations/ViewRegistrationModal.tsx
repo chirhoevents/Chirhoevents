@@ -25,6 +25,7 @@ import {
   Send,
 } from 'lucide-react'
 import { format } from 'date-fns'
+import { getClergyRoleLabel } from '@/lib/clergy-roles'
 
 interface ViewRegistrationModalProps {
   isOpen: boolean
@@ -42,6 +43,7 @@ interface Participant {
   age: number
   gender: string
   participantType: string
+  clergyTitle?: string | null
   tShirtSize?: string | null
   liabilityFormCompleted: boolean
   liabilityFormUrl?: string | null
@@ -177,6 +179,7 @@ interface IndividualRegistrationData {
   housingType?: string | null
   roomType?: string | null
   preferredRoommate?: string | null
+  includesMealPackage?: boolean | null
   tShirtSize?: string | null
   dietaryRestrictions?: string | null
   adaAccommodations?: string | null
@@ -255,7 +258,9 @@ export default function ViewRegistrationModal({
     navigator.clipboard.writeText(text)
   }
 
-  function getParticipantTypeLabel(type: string) {
+  function getParticipantTypeLabel(type: string, clergyTitle?: string | null) {
+    const clergyRole = getClergyRoleLabel(type, clergyTitle)
+    if (clergyRole) return clergyRole
     switch (type) {
       case 'youth_u18':
         return 'Youth Under 18'
@@ -695,6 +700,12 @@ export default function ViewRegistrationModal({
                               <p className="font-medium">{data.preferredRoommate}</p>
                             </div>
                           )}
+                          {data.includesMealPackage && (
+                            <div>
+                              <span className="text-gray-600">Meal Package:</span>
+                              <p className="font-medium">Included</p>
+                            </div>
+                          )}
                           {data.tShirtSize && (
                             <div>
                               <span className="text-gray-600">T-Shirt Size:</span>
@@ -788,7 +799,7 @@ export default function ViewRegistrationModal({
                                     </p>
                                     <p className="text-sm text-gray-600">
                                       {participant.age} years old •{' '}
-                                      {getParticipantTypeLabel(participant.participantType)}
+                                      {getParticipantTypeLabel(participant.participantType, participant.clergyTitle)}
                                     </p>
                                   </div>
                                   <div className="flex items-center gap-2">

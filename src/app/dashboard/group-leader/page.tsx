@@ -20,11 +20,13 @@ import {
   Edit,
 } from 'lucide-react'
 import EditRegistrationModal from '@/components/group-leader/EditRegistrationModal'
+import PizzaDashboardCard from '@/components/group-leader/PizzaDashboardCard'
 
 interface DashboardData {
   groupName: string
   eventName: string
   eventDates: string
+  organizerEmail: string
   accessCode: string
   totalParticipants: number
   payment: {
@@ -50,7 +52,7 @@ interface DashboardData {
 }
 
 export default function GroupLeaderDashboard() {
-  const { selectedEventId, linkedEvents } = useEvent()
+  const { selectedEventId, linkedEvents, currentEvent } = useEvent()
   const { getToken } = useAuth()
   const [data, setData] = useState<DashboardData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -475,6 +477,11 @@ export default function GroupLeaderDashboard() {
           </div>
         </Card>
 
+        {/* Pizza fundraiser (only when the org turned it on for this event) */}
+        {currentEvent?.pizzaEnabled && selectedEventId && (
+          <PizzaDashboardCard eventId={selectedEventId} />
+        )}
+
         {/* CARD 6: Quick Actions */}
         <Card className="p-6 bg-white border-[#D1D5DB]">
           <div className="flex items-center justify-between mb-4">
@@ -516,7 +523,7 @@ export default function GroupLeaderDashboard() {
               </Button>
             </div>
 
-            <a href="mailto:support@chirhoevents.com?subject=Event Question">
+            <a href={`mailto:${data.organizerEmail}?subject=${encodeURIComponent(`Question about ${data.eventName}`)}`}>
               <Button
                 variant="outline"
                 className="w-full border-[#1E3A5F] text-[#1E3A5F]"

@@ -52,6 +52,10 @@ ALTER TABLE "event_settings" ADD COLUMN IF NOT EXISTS "external_balance_payment_
 COMMIT;
 
 BEGIN;
+ALTER TABLE "event_settings" ADD COLUMN IF NOT EXISTS "chaperone_ratio" INTEGER NOT NULL DEFAULT 10;
+COMMIT;
+
+BEGIN;
 ALTER TABLE "event_settings" ADD COLUMN IF NOT EXISTS "registration_acknowledgment_enabled" BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE "event_settings" ADD COLUMN IF NOT EXISTS "registration_acknowledgment_title" VARCHAR(255);
 ALTER TABLE "event_settings" ADD COLUMN IF NOT EXISTS "registration_acknowledgment_items" JSONB;
@@ -64,6 +68,20 @@ ALTER TABLE "event_settings" ADD COLUMN IF NOT EXISTS "poros_info_enabled" BOOLE
 ALTER TABLE "event_settings" ADD COLUMN IF NOT EXISTS "poros_adoration_enabled" BOOLEAN NOT NULL DEFAULT false;
 COMMIT;
 
+BEGIN;
+ALTER TABLE "surveys" ADD COLUMN IF NOT EXISTS "scheduled_send_mode" VARCHAR(20);
+ALTER TABLE "surveys" ADD COLUMN IF NOT EXISTS "scheduled_send_at" TIMESTAMPTZ(6);
+ALTER TABLE "surveys" ADD COLUMN IF NOT EXISTS "scheduled_send_message" TEXT;
+ALTER TABLE "surveys" ADD COLUMN IF NOT EXISTS "scheduled_send_claimed_at" TIMESTAMPTZ(6);
+COMMIT;
+
+-- Vendor lead retrieval toggles (every event_settings query selects these)
+BEGIN;
+ALTER TABLE "event_settings" ADD COLUMN IF NOT EXISTS "vendor_leads_enabled" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "event_settings" ADD COLUMN IF NOT EXISTS "vendor_leads_share_phone" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "event_settings" ADD COLUMN IF NOT EXISTS "vendor_leads_share_group" BOOLEAN NOT NULL DEFAULT false;
+COMMIT;
+
 -- Drop the old poros_confession_times table if it exists (we use poros_confessions now)
 BEGIN;
 DROP TABLE IF EXISTS "poros_confession_times" CASCADE;
@@ -73,6 +91,12 @@ SQLEOF
 # Run pre-cleanup SQL
 echo "Executing pre-cleanup SQL..."
 npx prisma db execute --file /tmp/pre-cleanup.sql --schema prisma/schema.prisma
+
+# Lux tables and columns, created explicitly. db push reported "already in
+# sync" on production while they were missing (the schema check below caught
+# it), so don't rely on it for these. Idempotent; see the file for details.
+echo "Ensuring Lux tables and columns exist..."
+npx prisma db execute --file prisma/lux-schema.sql --schema prisma/schema.prisma
 
 echo "Running prisma db push..."
 # --accept-data-loss allows the push to proceed if Prisma detects any potential
@@ -135,6 +159,10 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='event_settings' AND column_name='external_balance_payment_url') THEN
     RAISE EXCEPTION 'Schema drift after db push: event_settings.external_balance_payment_url is missing';
   END IF;
+  -- Individual meal package add-on (every individual registration query selects it)
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='individual_registrations' AND column_name='includes_meal_package') THEN
+    RAISE EXCEPTION 'Schema drift after db push: individual_registrations.includes_meal_package is missing';
+  END IF;
   -- Pre-checkout acknowledgment checklist
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='event_settings' AND column_name='registration_acknowledgment_items') THEN
     RAISE EXCEPTION 'Schema drift after db push: event_settings.registration_acknowledgment_items is missing';
@@ -148,6 +176,59 @@ BEGIN
   END IF;
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='event_settings' AND column_name='poros_adoration_enabled') THEN
     RAISE EXCEPTION 'Schema drift after db push: event_settings.poros_adoration_enabled is missing';
+  END IF;
+  -- Lux: every events / individual registration query selects these
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='events' AND column_name='mode') THEN
+    RAISE EXCEPTION 'Schema drift after db push: events.mode is missing';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='individual_registrations' AND column_name='ticket_quantity') THEN
+    RAISE EXCEPTION 'Schema drift after db push: individual_registrations.ticket_quantity is missing';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='lux_programs' AND column_name='audience') THEN
+    RAISE EXCEPTION 'Schema drift after db push: lux_programs.audience is missing';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='lux_program_registrations' AND column_name='session_id') THEN
+    RAISE EXCEPTION 'Schema drift after db push: lux_program_registrations.session_id is missing';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='organizations' AND column_name='lux_settings') THEN
+    RAISE EXCEPTION 'Schema drift after db push: organizations.lux_settings is missing';
+  END IF;
+  -- Get Started form answers (every onboarding request insert writes it)
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='organization_onboarding_requests' AND column_name='needs') THEN
+    RAISE EXCEPTION 'Schema drift after db push: organization_onboarding_requests.needs is missing';
+  END IF;
+  -- Vendor lead retrieval
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='event_settings' AND column_name='vendor_leads_enabled') THEN
+    RAISE EXCEPTION 'Schema drift after db push: event_settings.vendor_leads_enabled is missing';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name='vendor_leads') THEN
+    RAISE EXCEPTION 'Schema drift after db push: vendor_leads table is missing';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name='vendor_lead_messages') THEN
+    RAISE EXCEPTION 'Schema drift after db push: vendor_lead_messages table is missing';
+  END IF;
+  -- Pizza fundraiser: the group leader settings query (every portal page load) reads this table
+  IF NOT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name='pizza_fundraisers') THEN
+    RAISE EXCEPTION 'Schema drift after db push: pizza_fundraisers table is missing';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name='pizza_orders') THEN
+    RAISE EXCEPTION 'Schema drift after db push: pizza_orders table is missing';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='pizza_fundraisers' AND column_name='auto_remind_days_before') THEN
+    RAISE EXCEPTION 'Schema drift after db push: pizza_fundraisers.auto_remind_days_before is missing';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='pizza_orders' AND column_name='picked_up_at') THEN
+    RAISE EXCEPTION 'Schema drift after db push: pizza_orders.picked_up_at is missing';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='pizza_orders' AND column_name='refunded_amount') THEN
+    RAISE EXCEPTION 'Schema drift after db push: pizza_orders.refunded_amount is missing';
+  END IF;
+  -- Scheduled survey sends: every surveys query selects these
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='surveys' AND column_name='scheduled_send_mode') THEN
+    RAISE EXCEPTION 'Schema drift after db push: surveys.scheduled_send_mode is missing';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='surveys' AND column_name='scheduled_send_claimed_at') THEN
+    RAISE EXCEPTION 'Schema drift after db push: surveys.scheduled_send_claimed_at is missing';
   END IF;
 END $$;
 SQLEOF
@@ -244,6 +325,22 @@ WHERE "event_id" = '8c7aaf89-6790-4a81-bf6b-33e8dd8586f1'
   AND "registration_acknowledgment_items" IS NULL;
 COMMIT;
 
+-- Lux launch: Chapel and Parish became Lux plans without the full Events
+-- portal. Grandfather the Events portal for every org that exists before
+-- Lux so nobody loses events they already run (including big events on
+-- Chapel). Runs exactly once, guarded by a platform_settings marker; orgs
+-- created afterwards get their plan's default, and the master admin board
+-- can still switch either module on or off per org.
+BEGIN;
+UPDATE "organizations"
+SET "modules_enabled" = COALESCE("modules_enabled", '{}'::jsonb) || '{"events": true}'::jsonb
+WHERE NOT (COALESCE("modules_enabled", '{}'::jsonb) ? 'events')
+  AND NOT EXISTS (SELECT 1 FROM "platform_settings" WHERE "setting_key" = 'lux_events_grandfathered');
+INSERT INTO "platform_settings" ("id", "setting_key", "setting_value", "updated_at")
+SELECT gen_random_uuid(), 'lux_events_grandfathered', NOW()::text, NOW()
+WHERE NOT EXISTS (SELECT 1 FROM "platform_settings" WHERE "setting_key" = 'lux_events_grandfathered');
+COMMIT;
+
 -- Mount 2000 2027 is checks-only this year (internal financial restructuring).
 -- Force this on every deploy rather than relying on the admin edit page's
 -- checkbox being saved — it wasn't, which is how card payments stayed live
@@ -253,6 +350,36 @@ UPDATE "event_settings"
 SET "card_payment_disabled" = true
 WHERE "event_id" = '8c7aaf89-6790-4a81-bf6b-33e8dd8586f1';
 COMMIT;
+
+-- Remove stray, never-signed parent-consent (Youth Under 18) forms that are
+-- attached to someone who isn't a minor youth, or whose own form is already
+-- signed. The group leader "Resend Email" button used to create these — e.g. a
+-- 60-year-old chaperone listed a second time as "youth u18, waiting on parent".
+-- The app can't create them any more, so after the first deploy this deletes
+-- nothing. Only unsigned forms that were sent to a parent are touched, never
+-- one a certificate or letter points at, and a failure only logs a notice so
+-- it can never break the build.
+DO $$
+DECLARE removed INTEGER;
+BEGIN
+  DELETE FROM "liability_forms" lf
+  USING "participants" p
+  WHERE lf."participant_id" = p."id"
+    AND lf."form_type" = 'youth_u18'
+    AND lf."completed" = false
+    AND lf."parent_token" IS NOT NULL
+    AND (
+      p."liability_form_completed" = true
+      OR p."participant_type" <> 'youth_u18'
+      OR p."age" >= 18
+    )
+    AND NOT EXISTS (SELECT 1 FROM "safe_environment_certificates" c WHERE c."liability_form_id" = lf."id")
+    AND NOT EXISTS (SELECT 1 FROM "letters_of_good_standing" l WHERE l."liability_form_id" = lf."id");
+  GET DIAGNOSTICS removed = ROW_COUNT;
+  RAISE NOTICE 'Removed % stray parent-consent form(s)', removed;
+EXCEPTION WHEN OTHERS THEN
+  RAISE NOTICE 'Stray parent-consent form cleanup skipped: %', SQLERRM;
+END $$;
 
 -- Seed Mount 2000's external card-payment links (Mount Saint Mary's own
 -- Jenzabar portal — not processed by Chirho) the first time, same

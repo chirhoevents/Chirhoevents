@@ -47,14 +47,15 @@ export async function GET(
           {
             OR: [
               { roomPurpose: 'housing' },
+              { roomPurpose: 'both' },
               { roomPurpose: null }
             ]
           }
         ]
       }
     } else if (purposeFilter === 'small_group') {
-      // For small groups: only rooms explicitly set to 'small_group'
-      whereClause.roomPurpose = 'small_group'
+      // For small groups: rooms set to 'small_group' or 'both'
+      whereClause.roomPurpose = { in: ['small_group', 'both'] }
     }
     // If no purposeFilter, show all rooms
 
@@ -70,6 +71,14 @@ export async function GET(
             })
           }
         } : true,
+        // Groups that meet here for small groups, and the group this room is reserved for.
+        // Lets the rooms list show a room as in use even when nobody sleeps in it.
+        smallGroupAssignedGroups: {
+          select: { id: true, groupName: true, totalParticipants: true },
+        },
+        allocatedToGroup: {
+          select: { id: true, groupName: true },
+        },
       },
       orderBy: [{ buildingId: 'asc' }, { floor: 'asc' }, { roomNumber: 'asc' }],
     })

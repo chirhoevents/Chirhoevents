@@ -4,18 +4,26 @@ import { useState, useEffect } from 'react'
 import { useParams, useSearchParams } from 'next/navigation'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { CheckCircle, Download, QrCode, Loader2, FileText } from 'lucide-react'
+import Link from 'next/link'
+import { CheckCircle, Download, QrCode, Loader2, FileText, UserPlus } from 'lucide-react'
 import LoadingScreen from '@/components/LoadingScreen'
+import { individualAttendanceLines, type IndividualHousingSettings } from '@/lib/individual-registration'
 
 interface RegistrationData {
   id: string
+  eventId: string
   firstName: string
   lastName: string
   email: string
   age?: number | null
   qrCode: string
+  ticketType?: string | null
   housingType: string
   roomType?: string
+  housingOffered?: boolean
+  dayPassName?: string | null
+  includesMealPackage?: boolean
+  roomLabels?: IndividualHousingSettings
   eventName: string
   totalAmount: number
   paymentStatus: string
@@ -53,25 +61,46 @@ export default function IndividualConfirmationPage() {
   }, [])
 
   useEffect(() => {
+    let cancelled = false
+
+    async function fetchRegistration() {
+      const response = await fetch(`/api/registration/individual/${registrationId}`)
+      if (!response.ok) throw new Error('Registration not found')
+      const data = await response.json()
+
+      // Convert totalAmount to number (comes from database as string/Decimal)
+      if (data.totalAmount) {
+        data.totalAmount = Number(data.totalAmount)
+      }
+      return data
+    }
+
     async function loadRegistration() {
       try {
-        const response = await fetch(`/api/registration/individual/${registrationId}`)
-        if (!response.ok) throw new Error('Registration not found')
-        const data = await response.json()
-
-        // Convert totalAmount to number (comes from database as string/Decimal)
-        if (data.totalAmount) {
-          data.totalAmount = Number(data.totalAmount)
-        }
-
+        let data = await fetchRegistration()
+        if (cancelled) return
         setRegistration(data)
-      } catch (err: any) {
-        setError(err.message || 'Failed to load registration')
-      } finally {
         setLoading(false)
+
+        // Stripe sends people back here a moment before its payment
+        // confirmation reaches us; keep checking for up to ~30 seconds
+        for (let attempt = 0; attempt < 15 && data.registrationStatus === 'incomplete'; attempt++) {
+          await new Promise(resolve => setTimeout(resolve, 2000))
+          if (cancelled) return
+          data = await fetchRegistration()
+          if (cancelled) return
+          setRegistration(data)
+        }
+      } catch (err: any) {
+        if (!cancelled) setError(err.message || 'Failed to load registration')
+      } finally {
+        if (!cancelled) setLoading(false)
       }
     }
     loadRegistration()
+    return () => {
+      cancelled = true
+    }
   }, [registrationId, sessionId])
 
   const handleDownloadQR = () => {
@@ -103,9 +132,16 @@ export default function IndividualConfirmationPage() {
     )
   }
 
-  const isPending = registration.paymentStatus === 'pending_check_payment' ||
-                    registration.registrationStatus === 'pending_payment'
+  // Recording a check updates the balance but not registrationStatus, so a
+  // paid-in-full balance wins
+  const isPaid = registration.paymentStatus === 'paid_full' || registration.paymentStatus === 'overpaid'
+  const isPending = !isPaid &&
+                    (registration.paymentStatus === 'pending_check_payment' ||
+                     registration.registrationStatus === 'pending_payment')
   const isMinor = registration.age != null && registration.age < 18
+  // Card payment not confirmed by Stripe yet
+  const isProcessing = registration.registrationStatus === 'incomplete'
+  const isFree = isPaid && Number(registration.totalAmount) === 0
 
   return (
     <div className="min-h-screen bg-beige py-12">
@@ -128,15 +164,34 @@ export default function IndividualConfirmationPage() {
           {/* Success Header */}
           <div className="text-center mb-8">
             <div className="inline-flex items-center justify-center w-16 h-16 bg-green-100 rounded-full mb-4">
-              <CheckCircle className="h-10 w-10 text-green-600" />
+              {isProcessing ? (
+                <Loader2 className="h-10 w-10 text-green-600 animate-spin" />
+              ) : (
+                <CheckCircle className="h-10 w-10 text-green-600" />
+              )}
             </div>
             <h1 className="text-4xl font-bold text-navy mb-2">
-              Registration {isPending ? 'Received' : 'Complete'}!
+              {isProcessing ? 'Confirming Your Payment…' : `Registration ${isPending ? 'Received' : 'Complete'}!`}
             </h1>
             <p className="text-xl text-gray-600">
               Thank you for registering for {registration.eventName}
             </p>
           </div>
+
+          {/* Card payment still being confirmed by Stripe */}
+          {isProcessing && (
+            <Card className="mb-6 bg-blue-50 border-2 border-blue-300">
+              <CardContent className="p-6">
+                <h3 className="font-semibold text-blue-900 mb-1">Almost done</h3>
+                <p className="text-blue-800 text-sm">
+                  We&apos;re confirming your payment with our payment processor. This usually takes a few
+                  seconds. Once it&apos;s confirmed, a confirmation email will be sent to{' '}
+                  <strong>{registration.email}</strong>. If this page doesn&apos;t update in a minute, check
+                  your email or contact the event organizer.
+                </p>
+              </CardContent>
+            </Card>
+          )}
 
           {/* Pending Payment Warning */}
           {isPending && (
@@ -211,20 +266,20 @@ export default function IndividualConfirmationPage() {
                   <span className="text-gray-600">Email:</span>
                   <p className="font-medium text-navy">{registration.email}</p>
                 </div>
-                <div>
-                  <span className="text-gray-600">Housing Type:</span>
-                  <p className="font-medium text-navy capitalize">
-                    {registration.housingType.replace('_', ' ')}
-                  </p>
-                </div>
-                {registration.roomType && (
-                  <div>
-                    <span className="text-gray-600">Room Type:</span>
-                    <p className="font-medium text-navy capitalize">
-                      {registration.roomType}
-                    </p>
+                {individualAttendanceLines({
+                  ticketType: registration.ticketType,
+                  housingType: registration.housingType,
+                  roomType: registration.roomType,
+                  housingOffered: !!registration.housingOffered,
+                  dayPassName: registration.dayPassName,
+                  settings: registration.roomLabels,
+                  includesMealPackage: registration.includesMealPackage,
+                }).map(line => (
+                  <div key={line.label}>
+                    <span className="text-gray-600">{line.label}:</span>
+                    <p className="font-medium text-navy">{line.value}</p>
                   </div>
-                )}
+                ))}
               </div>
 
               <div className="border-t border-gray-200 pt-3 mt-3">
@@ -237,9 +292,9 @@ export default function IndividualConfirmationPage() {
                 <div className="flex justify-between items-center mt-2">
                   <span className="text-gray-600">Payment Status:</span>
                   <span className={`font-medium ${
-                    isPending ? 'text-yellow-600' : 'text-green-600'
+                    isPending || isProcessing ? 'text-yellow-600' : 'text-green-600'
                   }`}>
-                    {isPending ? 'Pending (Check)' : 'Paid'}
+                    {isProcessing ? 'Processing' : isPending ? 'Pending (Check)' : isFree ? 'No payment required' : 'Paid'}
                   </span>
                 </div>
               </div>
@@ -286,16 +341,18 @@ export default function IndividualConfirmationPage() {
                       {isPending ? '3' : '2'}
                     </span>
                     <div>
-                      <p className="font-semibold text-navy">Complete Your Liability Form</p>
+                      <p className="font-semibold text-navy">
+                        {isMinor ? 'Parent/Guardian Completes the Liability Form' : 'Complete Your Liability Form'}
+                      </p>
                       {isMinor ? (
                         <p className="text-gray-600">
-                          Since you&apos;re under 18, the confirmation email includes a link where you&apos;ll enter your
-                          parent or guardian&apos;s email address. They&apos;ll then receive their own separate email
-                          with a link to complete and sign the liability form on your behalf. This is required before the event.
+                          Because {registration.firstName} is under 18, a parent or guardian must fill out the medical,
+                          insurance and emergency contact information and sign the liability form, using the link in the
+                          confirmation email sent to <strong>{registration.email}</strong>. This is required before the event.
                         </p>
                       ) : (
                         <p className="text-gray-600">
-                          You&apos;ll receive a separate email with instructions to complete your liability form.
+                          Use the link in your confirmation email to complete and sign your liability form.
                           This is required before the event.
                         </p>
                       )}
@@ -316,6 +373,26 @@ export default function IndividualConfirmationPage() {
               </ol>
             </CardContent>
           </Card>
+
+          {/* Families register one person at a time; carry the household details over */}
+          {!isProcessing && (
+            <Card className="mb-6">
+              <CardContent className="p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div>
+                  <p className="font-semibold text-navy">Registering someone else in your family?</p>
+                  <p className="text-sm text-gray-600">
+                    Start their registration with your email, phone, address and emergency contacts already filled in.
+                  </p>
+                </div>
+                <Link href={`/events/${registration.eventId}/register-individual?another=1`}>
+                  <Button variant="outline" className="whitespace-nowrap">
+                    <UserPlus className="h-4 w-4 mr-2" />
+                    Register Another Person
+                  </Button>
+                </Link>
+              </CardContent>
+            </Card>
+          )}
 
           {/* FIX 3.14 — Org Contact Info Box */}
           <Card className="bg-blue-50 border-blue-200">

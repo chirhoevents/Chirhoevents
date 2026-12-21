@@ -22,6 +22,7 @@ import {
   Calendar,
   Trash2,
   Loader2,
+  QrCode,
 } from 'lucide-react'
 
 interface VendorData {
@@ -47,6 +48,8 @@ interface VendorData {
   balance: number
   paidAt: string | null
   vendorCode: string
+  porosAccessCode: string | null
+  liabilityFormCompleted: boolean
   createdAt: string
 }
 
@@ -55,6 +58,7 @@ interface EventData {
   name: string
   slug: string
   dates: string
+  organizerEmail: string
 }
 
 interface StaffMember {
@@ -81,6 +85,10 @@ function VendorPortalContent() {
   const [uploadingLogo, setUploadingLogo] = useState(false)
   const [deletingLogo, setDeletingLogo] = useState(false)
   const [hasFetched, setHasFetched] = useState(false)
+  const [paying, setPaying] = useState(false)
+  const [paymentMessage, setPaymentMessage] = useState<string | null>(null)
+  const [leadSummary, setLeadSummary] = useState<{ enabled: boolean; count: number; blockedReason: string | null } | null>(null)
+  const [staffLinkCopied, setStaffLinkCopied] = useState(false)
 
   useEffect(() => {
     // Prevent double-fetching
@@ -95,6 +103,25 @@ function VendorPortalContent() {
 
       try {
         setHasFetched(true)
+
+        // Returning from Stripe Checkout — record the payment before loading
+        const paymentResult = searchParams.get('payment')
+        const sessionId = searchParams.get('session_id')
+        if (paymentResult === 'success' && sessionId) {
+          const confirmResponse = await fetch('/api/vendor/payment', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ accessCode, sessionId }),
+          })
+          setPaymentMessage(
+            confirmResponse.ok
+              ? 'Payment received — thank you!'
+              : 'Your payment is processing. Refresh in a moment to see your updated balance.'
+          )
+        } else if (paymentResult === 'cancelled') {
+          setPaymentMessage('Payment was cancelled. You have not been charged.')
+        }
+
         const response = await fetch(`/api/vendor/portal?code=${accessCode}`)
         if (!response.ok) {
           const data = await response.json()
@@ -105,6 +132,21 @@ function VendorPortalContent() {
         setVendor(data.vendor)
         setEvent(data.event)
         setBoothStaff(data.boothStaff || [])
+
+        if (data.vendor.status === 'approved') {
+          fetch(`/api/vendor/leads?code=${encodeURIComponent(accessCode)}`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((leads) => {
+              if (leads) {
+                setLeadSummary({
+                  enabled: leads.enabled,
+                  count: Array.isArray(leads.leads) ? leads.leads.length : 0,
+                  blockedReason: leads.blockedReason,
+                })
+              }
+            })
+            .catch(() => {})
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load vendor data')
       } finally {
@@ -113,7 +155,28 @@ function VendorPortalContent() {
     }
 
     fetchVendorData()
-  }, [accessCode, hasFetched])
+  }, [accessCode, hasFetched, searchParams])
+
+  const handlePayNow = async () => {
+    if (!accessCode) return
+    setPaying(true)
+    setPaymentMessage(null)
+    try {
+      const response = await fetch('/api/vendor/payment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accessCode }),
+      })
+      const data = await response.json()
+      if (!response.ok || !data.url) {
+        throw new Error(data.error || 'Failed to start payment')
+      }
+      window.location.href = data.url
+    } catch (err) {
+      setPaymentMessage(err instanceof Error ? err.message : 'Failed to start payment')
+      setPaying(false)
+    }
+  }
 
   const copyVendorCode = () => {
     if (vendor) {
@@ -323,6 +386,71 @@ function VendorPortalContent() {
           </div>
         )}
 
+        {/* What you need to do - plain-English checklist */}
+        {vendor.status === 'approved' && (
+          <Card className="p-6 mb-6">
+            <h2 className="text-xl font-semibold text-[#1E3A5F] mb-1">Your To-Do List</h2>
+            <p className="text-sm text-[#6B7280] mb-4">
+              Here is everything you need to do for {event.name}. Each item turns green when it is done.
+            </p>
+            <ul className="space-y-3">
+              <li className="flex items-start gap-3">
+                {vendor.paymentStatus === 'paid' ? (
+                  <CheckCircle className="h-5 w-5 text-green-600 mt-0.5 shrink-0" />
+                ) : (
+                  <AlertCircle className="h-5 w-5 text-amber-600 mt-0.5 shrink-0" />
+                )}
+                <div>
+                  <p className="font-medium text-[#1F2937]">
+                    1. Pay your invoice{vendor.paymentStatus === 'paid' ? ' (done)' : ''}
+                  </p>
+                  <p className="text-sm text-[#6B7280]">
+                    {vendor.paymentStatus === 'paid'
+                      ? 'Thank you, your invoice is paid in full.'
+                      : `You owe $${vendor.balance.toFixed(2)}. Use the Invoice section on this page and click Pay Now.`}
+                  </p>
+                </div>
+              </li>
+              {vendor.porosAccessCode && (
+                <li className="flex items-start gap-3">
+                  {vendor.liabilityFormCompleted ? (
+                    <CheckCircle className="h-5 w-5 text-green-600 mt-0.5 shrink-0" />
+                  ) : (
+                    <AlertCircle className="h-5 w-5 text-amber-600 mt-0.5 shrink-0" />
+                  )}
+                  <div>
+                    <p className="font-medium text-[#1F2937]">
+                      2. Complete your liability form{vendor.liabilityFormCompleted ? ' (done)' : ''}
+                    </p>
+                    <p className="text-sm text-[#6B7280]">
+                      {vendor.liabilityFormCompleted
+                        ? 'Your liability form has been submitted.'
+                        : 'Required for this event. This is for you only (the vendor contact). See the Liability Form section below.'}
+                    </p>
+                  </div>
+                </li>
+              )}
+              <li className="flex items-start gap-3">
+                {boothStaff.length > 0 ? (
+                  <CheckCircle className="h-5 w-5 text-green-600 mt-0.5 shrink-0" />
+                ) : (
+                  <AlertCircle className="h-5 w-5 text-amber-600 mt-0.5 shrink-0" />
+                )}
+                <div>
+                  <p className="font-medium text-[#1F2937]">
+                    {vendor.porosAccessCode ? '3' : '2'}. Have your booth staff register
+                  </p>
+                  <p className="text-sm text-[#6B7280]">
+                    {boothStaff.length > 0
+                      ? `${boothStaff.length} ${boothStaff.length === 1 ? 'person has' : 'people have'} registered so far. Anyone else working your booth still needs to register.`
+                      : 'Send everyone working your booth the Booth Staff Code and registration link below. Each person registers on their own.'}
+                  </p>
+                </div>
+              </li>
+            </ul>
+          </Card>
+        )}
+
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Left Column - Business Info */}
           <div className="lg:col-span-2 space-y-6">
@@ -391,14 +519,52 @@ function VendorPortalContent() {
               </div>
             </Card>
 
-            {/* Vendor Code Card - Only show if approved */}
+            {/* Liability Form Card - only for the vendor contact, only when required */}
+            {vendor.status === 'approved' && vendor.porosAccessCode && (
+              <Card className="p-6">
+                <h2 className="text-xl font-semibold text-[#1E3A5F] mb-2">
+                  Your Liability Form
+                </h2>
+                {vendor.liabilityFormCompleted ? (
+                  <p className="text-green-700 flex items-center gap-2">
+                    <CheckCircle className="h-5 w-5" />
+                    Completed. Nothing more to do here.
+                  </p>
+                ) : (
+                  <>
+                    <p className="text-[#6B7280] mb-4">
+                      This event requires the vendor contact to complete a liability form and provide a Safe
+                      Environment certificate. This form is for <strong>you only</strong>. Your booth staff
+                      get their own form when they register. Click the button, or enter this code on the
+                      liability form page:
+                    </p>
+                    <code className="block text-2xl font-mono font-bold text-[#1E3A5F] tracking-wider bg-[#F9FAFB] p-4 rounded-lg border border-[#E5E7EB] mb-4">
+                      {vendor.porosAccessCode}
+                    </code>
+                    <Link href={`/poros?code=${encodeURIComponent(vendor.porosAccessCode)}`} className="block">
+                      <Button className="w-full bg-[#1E3A5F] hover:bg-[#2A4A6F] text-white">
+                        Complete My Liability Form
+                      </Button>
+                    </Link>
+                    <p className="text-xs text-[#6B7280] mt-3">
+                      Don&apos;t have your Safe Environment certificate handy? You can finish the form now and email
+                      a copy to {event.organizerEmail}.
+                    </p>
+                  </>
+                )}
+              </Card>
+            )}
+
+            {/* Booth Staff Code Card - Only show if approved */}
             {vendor.status === 'approved' && (
               <Card className="p-6">
-                <h2 className="text-xl font-semibold text-[#1E3A5F] mb-4">
-                  Your Vendor Code
+                <h2 className="text-xl font-semibold text-[#1E3A5F] mb-2">
+                  Booth Staff Code
                 </h2>
                 <p className="text-[#6B7280] mb-4">
-                  Share this code with your booth staff so they can register for the event.
+                  Share this code, along with the registration link below, with everyone who will work your
+                  booth. Each person registers on their own and enters this code so they are linked to your
+                  booth. It is not your login, and it is not your liability form code.
                 </p>
                 <div className="flex items-center gap-3 bg-[#F9FAFB] p-4 rounded-lg border border-[#E5E7EB]">
                   <code className="text-2xl font-mono font-bold text-[#1E3A5F] tracking-wider flex-1">
@@ -425,9 +591,59 @@ function VendorPortalContent() {
                 <Link href={`/events/${event.slug}/register-staff`} className="mt-4 block">
                   <Button className="w-full bg-[#9C8466] hover:bg-[#8B7355] text-white">
                     <Users className="h-4 w-4 mr-2" />
-                    Staff Registration Page
+                    Booth Staff Registration Page
                   </Button>
                 </Link>
+              </Card>
+            )}
+
+            {/* Lead Retrieval Card - Only show if approved and turned on for the event */}
+            {vendor.status === 'approved' && leadSummary?.enabled && (
+              <Card className="p-6">
+                <div className="flex items-center justify-between mb-2">
+                  <h2 className="text-xl font-semibold text-[#1E3A5F]">Lead Retrieval</h2>
+                  <span className="text-[#6B7280]">
+                    {leadSummary.count} {leadSummary.count === 1 ? 'lead' : 'leads'}
+                  </span>
+                </div>
+                <p className="text-[#6B7280] mb-4">
+                  Scan attendees&apos; name badges at your booth to collect leads, add notes, then email them
+                  through ChiRho or download a CSV after the event.
+                </p>
+                <Link href={`/vendor-dashboard/leads?code=${encodeURIComponent(accessCode || '')}`} className="block">
+                  <Button className="w-full bg-[#9C8466] hover:bg-[#8B7355] text-white">
+                    <QrCode className="h-4 w-4 mr-2" />
+                    Open Lead Scanner
+                  </Button>
+                </Link>
+                <div className="mt-4 bg-[#F9FAFB] p-4 rounded-lg border border-[#E5E7EB]">
+                  <p className="text-sm text-[#6B7280] mb-2">
+                    Booth staff link: anyone working your booth can scan with this on their own phone. It
+                    can&apos;t export leads or send emails.
+                  </p>
+                  <Button
+                    variant="outline"
+                    className="w-full border-[#1E3A5F] text-[#1E3A5F]"
+                    onClick={() => {
+                      const url = `${window.location.origin}/vendor-dashboard/leads?code=${encodeURIComponent(vendor.vendorCode)}`
+                      navigator.clipboard.writeText(url)
+                      setStaffLinkCopied(true)
+                      setTimeout(() => setStaffLinkCopied(false), 2000)
+                    }}
+                  >
+                    {staffLinkCopied ? (
+                      <>
+                        <CheckCircle className="h-4 w-4 mr-2 text-green-600" />
+                        Copied!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4 mr-2" />
+                        Copy Booth Staff Link
+                      </>
+                    )}
+                  </Button>
+                </div>
               </Card>
             )}
 
@@ -448,7 +664,7 @@ function VendorPortalContent() {
                     <Users className="h-12 w-12 mx-auto mb-3 opacity-50" />
                     <p>No staff have registered yet.</p>
                     <p className="text-sm mt-1">
-                      Share your vendor code with your team to get started.
+                      Share your Booth Staff Code and the registration link with your team to get started.
                     </p>
                   </div>
                 ) : (
@@ -559,9 +775,21 @@ function VendorPortalContent() {
                       </span>
                     </div>
 
-                    {vendor.paymentStatus !== 'paid' && (
-                      <Button className="w-full bg-[#9C8466] hover:bg-[#8B7355] text-white">
-                        <CreditCard className="h-4 w-4 mr-2" />
+                    {paymentMessage && (
+                      <p className="text-sm text-center text-[#1E3A5F]">{paymentMessage}</p>
+                    )}
+
+                    {vendor.paymentStatus !== 'paid' && vendor.balance > 0 && (
+                      <Button
+                        className="w-full bg-[#9C8466] hover:bg-[#8B7355] text-white"
+                        onClick={handlePayNow}
+                        disabled={paying}
+                      >
+                        {paying ? (
+                          <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        ) : (
+                          <CreditCard className="h-4 w-4 mr-2" />
+                        )}
                         Pay Now
                       </Button>
                     )}
@@ -677,7 +905,7 @@ function VendorPortalContent() {
                 Quick Links
               </h2>
               <div className="space-y-2">
-                <a href={`mailto:support@chirhoevents.com?subject=Vendor Question - ${vendor.businessName}`}>
+                <a href={`mailto:${event.organizerEmail}?subject=${encodeURIComponent(`Vendor Question - ${vendor.businessName}`)}`}>
                   <Button variant="outline" className="w-full border-[#1E3A5F] text-[#1E3A5F]">
                     <Mail className="h-4 w-4 mr-2" />
                     Contact Organizers

@@ -10,6 +10,7 @@ import {
   releaseRegistrationAssignments,
   deleteRegistrationPermanently,
 } from '@/lib/registration-cleanup'
+import { releaseTicketOptionCapacity } from '@/lib/lux/registrations'
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
   apiVersion: '2024-06-20',
@@ -40,7 +41,15 @@ export type AbandonCheckoutResult =
  */
 export async function abandonUnpaidCheckout(
   type: RegistrationKind,
-  registrationId: string
+  registrationId: string,
+  options: {
+    /**
+     * Also release an unpaid registration that never got a Stripe checkout
+     * (no payment rows at all), e.g. one left behind when creating the
+     * checkout failed. Only the stale-checkout sweep sets this.
+     */
+    releaseWithoutCheckout?: boolean
+  } = {}
 ): Promise<AbandonCheckoutResult> {
   const registration =
     type === 'group'
@@ -68,6 +77,9 @@ export async function abandonUnpaidCheckout(
             roomType: true,
             ticketType: true,
             dayPassOptionId: true,
+            // Lux simple events: one registration can hold several tickets
+            ticketQuantity: true,
+            ticketSelections: true,
           },
         })
 
@@ -99,7 +111,9 @@ export async function abandonUnpaidCheckout(
   const sessionId = payments.find(
     p => p.paymentMethod === 'card' && p.stripePaymentIntentId?.startsWith('cs_')
   )?.stripePaymentIntentId
-  if (!sessionId) return { status: 'skipped', reason: 'no_checkout_session' }
+  if (!sessionId && !(options.releaseWithoutCheckout && payments.length === 0)) {
+    return { status: 'skipped', reason: 'no_checkout_session' }
+  }
 
   // Claim the registration first (incomplete → expired) so a concurrent
   // call, or Stripe's checkout.session.expired webhook (which skips
@@ -122,31 +136,35 @@ export async function abandonUnpaidCheckout(
 
   // Close the Stripe checkout so the old link can't be paid later. If it
   // turns out it was paid in the meantime, leave the registration alone.
-  let session: Stripe.Checkout.Session
-  try {
-    session = await stripe.checkout.sessions.retrieve(sessionId)
-    if (session.status === 'open') {
-      try {
-        session = await stripe.checkout.sessions.expire(sessionId)
-      } catch {
-        session = await stripe.checkout.sessions.retrieve(sessionId)
+  if (sessionId) {
+    let session: Stripe.Checkout.Session
+    try {
+      session = await stripe.checkout.sessions.retrieve(sessionId)
+      if (session.status === 'open') {
+        try {
+          session = await stripe.checkout.sessions.expire(sessionId)
+        } catch {
+          session = await stripe.checkout.sessions.retrieve(sessionId)
+        }
       }
+    } catch (error) {
+      await unclaim()
+      throw error
     }
-  } catch (error) {
-    await unclaim()
-    throw error
-  }
-  if (session.status === 'complete' || session.payment_status === 'paid') {
-    await unclaim()
-    return { status: 'paid' }
-  }
-  if (session.status !== 'expired') {
-    await unclaim()
-    return { status: 'skipped', reason: `session_${session.status}` }
+    if (session.status === 'complete' || session.payment_status === 'paid') {
+      await unclaim()
+      return { status: 'paid' }
+    }
+    if (session.status !== 'expired') {
+      await unclaim()
+      return { status: 'skipped', reason: `session_${session.status}` }
+    }
   }
 
   // Give back what the registration route took, mirroring its decrements.
-  const count = type === 'group' ? (registration as { totalParticipants: number }).totalParticipants || 0 : 1
+  const count = type === 'group'
+    ? (registration as { totalParticipants: number }).totalParticipants || 0
+    : (registration as { ticketQuantity: number }).ticketQuantity || 1
   const roomType = type === 'individual' ? ((registration as { roomType: string | null }).roomType as RoomType | null) : null
 
   if (registration.ticketType === 'day_pass') {
@@ -162,10 +180,30 @@ export async function abandonUnpaidCheckout(
     SET capacity_remaining = LEAST(capacity_total, capacity_remaining + ${count})
     WHERE id = ${registration.eventId}::uuid AND capacity_remaining IS NOT NULL
   `
+  // Lux simple events also limit each ticket type
+  if (type === 'individual') {
+    await releaseTicketOptionCapacity((registration as { ticketSelections: unknown }).ticketSelections)
+  }
+  // registrationsUsed counts registrations for individuals (one per
+  // registration however many tickets it holds), people for groups
   await prisma.organization.update({
     where: { id: registration.organizationId },
-    data: { registrationsUsed: { decrement: count } },
+    data: { registrationsUsed: { decrement: type === 'group' ? count : 1 } },
   })
+
+  // Give back coupon uses claimed at registration (deleted with the
+  // registration below). Only individual sign-ups claim the use up front;
+  // a group's use is counted once its payment is confirmed, so an abandoned
+  // group checkout never took one.
+  const redemptions = type !== 'individual' ? [] : await prisma.couponRedemption.findMany({
+    where: { registrationId, registrationType: type },
+    select: { couponId: true },
+  })
+  for (const { couponId } of redemptions) {
+    await prisma.$executeRaw`
+      UPDATE coupons SET usage_count = GREATEST(0, usage_count - 1) WHERE id = ${couponId}::uuid
+    `
+  }
 
   // It was never a real registration, so remove it entirely rather than
   // leaving a cancelled row in the admin's list.
@@ -173,4 +211,42 @@ export async function abandonUnpaidCheckout(
   await deleteRegistrationPermanently(type, registrationId)
 
   return { status: 'released' }
+}
+
+/**
+ * Release individual card registrations still unpaid long after their Stripe
+ * checkout should have expired. Stripe's checkout.session.expired webhook
+ * normally does this; the sweep catches anything it missed (a webhook not
+ * delivered, or not subscribed in the Stripe dashboard) and registrations left
+ * behind before individual checkouts were released at all. Anything Stripe
+ * says was paid is left alone and reported so it can be recovered by hand.
+ */
+export async function releaseStaleIndividualCheckouts({
+  olderThanMinutes = 120,
+  limit = 50,
+}: { olderThanMinutes?: number; limit?: number } = {}) {
+  const cutoff = new Date(Date.now() - olderThanMinutes * 60 * 1000)
+  const stale = await prisma.individualRegistration.findMany({
+    where: { registrationStatus: 'incomplete', cancelledAt: null, createdAt: { lt: cutoff } },
+    select: { id: true },
+    orderBy: { createdAt: 'asc' },
+    take: limit,
+  })
+
+  const summary = { checked: stale.length, released: 0, paid: [] as string[], skipped: 0, failed: 0 }
+  for (const { id } of stale) {
+    try {
+      const result = await abandonUnpaidCheckout('individual', id, { releaseWithoutCheckout: true })
+      if (result.status === 'released') summary.released++
+      else if (result.status === 'paid') summary.paid.push(id)
+      else summary.skipped++
+    } catch (error) {
+      summary.failed++
+      console.error(`[Stale checkouts] Failed to release individual registration ${id}:`, error)
+    }
+  }
+  if (summary.paid.length > 0) {
+    console.error('[Stale checkouts] Paid in Stripe but still incomplete (webhook missed?):', summary.paid)
+  }
+  return summary
 }

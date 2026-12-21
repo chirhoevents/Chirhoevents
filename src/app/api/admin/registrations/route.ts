@@ -4,10 +4,32 @@ import { prisma } from '@/lib/prisma'
 import { getEffectiveOrgId } from '@/lib/get-effective-org'
 import { getClerkUserIdFromHeader } from '@/lib/jwt-auth-helper'
 
+// Coupon each registration used (code + total discount), for the list view
+async function loadCouponMap(registrationIds: string[], registrationType: 'group' | 'individual') {
+  const map = new Map<string, { couponCode: string; couponDiscount: number }>()
+  if (registrationIds.length === 0) return map
+  const redemptions = await prisma.couponRedemption.findMany({
+    where: { registrationId: { in: registrationIds }, registrationType },
+    include: { coupon: { select: { code: true } } },
+    orderBy: { redeemedAt: 'asc' },
+  })
+  for (const r of redemptions) {
+    const existing = map.get(r.registrationId)
+    const discount = Number(r.discountApplied)
+    if (existing) {
+      existing.couponCode = `${existing.couponCode}, ${r.coupon.code}`
+      existing.couponDiscount = Math.round((existing.couponDiscount + discount) * 100) / 100
+    } else {
+      map.set(r.registrationId, { couponCode: r.coupon.code, couponDiscount: discount })
+    }
+  }
+  return map
+}
+
 export async function GET(request: NextRequest) {
   try {
     // Get override user ID from JWT token if cookies not available
-    const overrideUserId = getClerkUserIdFromHeader(request)
+    const overrideUserId = await getClerkUserIdFromHeader(request)
     const user = await getCurrentUser(overrideUserId)
 
     if (!user || !isAdmin(user)) {
@@ -57,12 +79,13 @@ export async function GET(request: NextRequest) {
 
     // Search filter for groups
     if (search) {
-      const searchLower = search.toLowerCase()
+      const searchLower = search.trim().toLowerCase()
       groupWhereClause.OR = [
         { groupName: { contains: searchLower, mode: 'insensitive' } },
         { parishName: { contains: searchLower, mode: 'insensitive' } },
         { groupLeaderName: { contains: searchLower, mode: 'insensitive' } },
         { groupLeaderEmail: { contains: searchLower, mode: 'insensitive' } },
+        { accessCode: { contains: searchLower, mode: 'insensitive' } },
       ]
       individualWhereClause.OR = [
         { firstName: { contains: searchLower, mode: 'insensitive' } },
@@ -118,6 +141,8 @@ export async function GET(request: NextRequest) {
         groupPaymentBalances.map((pb: any) => [pb.registrationId, pb])
       )
 
+      const groupCouponMap = await loadCouponMap(groupRegIds, 'group')
+
       // Transform group registrations
       groupRegistrations = rawGroupRegistrations.map((reg: any) => {
         const paymentBalance = paymentBalanceMap.get(reg.id)
@@ -162,6 +187,8 @@ export async function GET(request: NextRequest) {
           totalAmount,
           amountPaid,
           balance,
+          couponCode: groupCouponMap.get(reg.id)?.couponCode || null,
+          couponDiscount: groupCouponMap.get(reg.id)?.couponDiscount ?? 0,
           paymentStatus: computedPaymentStatus,
           formsCompleted,
           formsTotal,
@@ -224,6 +251,8 @@ export async function GET(request: NextRequest) {
         individualPaymentBalances.map((pb: any) => [pb.registrationId, pb])
       )
 
+      const individualCouponMap = await loadCouponMap(individualRegIds, 'individual')
+
       // Transform individual registrations
       individualRegistrations = rawIndividualRegistrations.map((reg: any) => {
         const paymentBalance = individualPaymentBalanceMap.get(reg.id)
@@ -261,6 +290,8 @@ export async function GET(request: NextRequest) {
           totalAmount,
           amountPaid,
           balance,
+          couponCode: individualCouponMap.get(reg.id)?.couponCode || null,
+          couponDiscount: individualCouponMap.get(reg.id)?.couponDiscount ?? 0,
           paymentStatus: computedPaymentStatus,
           formsCompleted: formComplete ? 1 : 0,
           formsTotal: 1,

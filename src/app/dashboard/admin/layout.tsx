@@ -29,6 +29,8 @@ import ImpersonationBanner from '@/components/admin/ImpersonationBanner'
 import SubscriptionPausedBanner from '@/components/admin/SubscriptionPausedBanner'
 import OverdueInvoicesModal from '@/components/admin/OverdueInvoicesModal'
 import { AdminProvider } from '@/contexts/AdminContext'
+import { type ModuleAccess } from '@/lib/subscription-tiers'
+import DashboardSwitcher from '@/components/lux/DashboardSwitcher'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -42,11 +44,8 @@ interface UserInfo {
   userRole: UserRole
   permissions?: string[]
   logoUrl?: string | null
-  modulesEnabled?: {
-    poros: boolean
-    salve: boolean
-    rapha: boolean
-  }
+  modulesEnabled?: ModuleAccess
+  subscriptionTier?: string | null
   primaryColor?: string
   secondaryColor?: string
   isImpersonating?: boolean
@@ -80,6 +79,20 @@ const allNavigation: NavItem[] = [
   { name: 'Support', href: '/dashboard/admin/support', icon: HelpCircle },
   { name: 'Settings', href: '/dashboard/admin/settings', icon: Settings, permission: 'settings.view' },
 ]
+
+// Where a Lux-only org lands when it opens an Events portal link. Settings
+// (e.g. returning from Stripe Connect) and support have Lux equivalents.
+function luxEquivalentPath(): string {
+  if (typeof window === 'undefined') return '/dashboard/lux'
+  const { pathname, search } = window.location
+  for (const section of ['settings', 'support']) {
+    const prefix = `/dashboard/admin/${section}`
+    if (pathname === prefix || pathname.startsWith(`${prefix}/`)) {
+      return `/dashboard/lux/${section}${pathname.slice(prefix.length)}${search}`
+    }
+  }
+  return '/dashboard/lux'
+}
 
 export default function AdminLayout({
   children,
@@ -149,10 +162,11 @@ export default function AdminLayout({
         console.log('🔐 [Admin Layout] API response status:', response.status)
 
         if (response.status === 403) {
-          // Not an admin - redirect appropriately
-          console.log('❌ [Admin Layout] 403 Forbidden - redirecting to group-leader')
+          // Not an admin - redirect appropriately (portal-only roles go to their portal)
+          const forbidden = await response.json().catch(() => ({}))
+          console.log('❌ [Admin Layout] 403 Forbidden - redirecting')
           hasRedirected.current = true
-          router.replace('/dashboard/group-leader')
+          router.replace(forbidden.redirectTo || '/dashboard/group-leader')
           return
         }
 
@@ -166,8 +180,9 @@ export default function AdminLayout({
           })
 
           if (retryResponse.status === 403) {
+            const forbidden = await retryResponse.json().catch(() => ({}))
             hasRedirected.current = true
-            router.replace('/dashboard/group-leader')
+            router.replace(forbidden.redirectTo || '/dashboard/group-leader')
             return
           }
 
@@ -176,6 +191,11 @@ export default function AdminLayout({
           }
 
           const retryData = await retryResponse.json()
+          if (retryData.modulesEnabled && retryData.modulesEnabled.events === false && retryData.modulesEnabled.lux) {
+            hasRedirected.current = true
+            router.replace(luxEquivalentPath())
+            return
+          }
           setUserInfo({
             organizationId: retryData.organizationId,
             organizationName: retryData.organizationName,
@@ -183,6 +203,7 @@ export default function AdminLayout({
             permissions: retryData.permissions,
             logoUrl: retryData.logoUrl,
             modulesEnabled: retryData.modulesEnabled,
+            subscriptionTier: retryData.subscriptionTier || null,
             primaryColor: retryData.primaryColor || '#1E3A5F',
             secondaryColor: retryData.secondaryColor || '#9C8466',
             isImpersonating: retryData.isImpersonating || false,
@@ -202,6 +223,13 @@ export default function AdminLayout({
         }
 
         const data = await response.json()
+        // Orgs without the full Events portal (Chapel/Parish Lux plans) use
+        // the Lux dashboard instead
+        if (data.modulesEnabled && data.modulesEnabled.events === false && data.modulesEnabled.lux) {
+          hasRedirected.current = true
+          router.replace(luxEquivalentPath())
+          return
+        }
         console.log('✅ [Admin Layout] Auth successful!')
         console.log('✅ [Admin Layout] User:', data.email, '| Role:', data.userRole)
         console.log('✅ [Admin Layout] Org:', data.organizationName)
@@ -212,6 +240,7 @@ export default function AdminLayout({
           permissions: data.permissions,
           logoUrl: data.logoUrl,
           modulesEnabled: data.modulesEnabled,
+          subscriptionTier: data.subscriptionTier || null,
           primaryColor: data.primaryColor || '#1E3A5F',
           secondaryColor: data.secondaryColor || '#9C8466',
           isImpersonating: data.isImpersonating || false,
@@ -239,7 +268,7 @@ export default function AdminLayout({
 
   // Weekly-digest safety net: on the first admin dashboard load per browser
   // session, ping /api/cron/weekly-digest/ensure. That endpoint no-ops
-  // unless today is Monday AND the org's last successful digest is 6+
+  // unless it's Monday after 15:00 UTC AND the org's last successful digest is 6+
   // days old — so it fires the missed digest if Vercel Cron didn't. Fire
   // and forget; failure is silent because the regular cron will retry.
   useEffect(() => {
@@ -475,6 +504,11 @@ export default function AdminLayout({
             )}
 
             <div className="ml-auto flex items-center gap-4">
+              {/* Switch to Lux when the org has both dashboards */}
+              {userInfo?.modulesEnabled?.lux && (
+                <DashboardSwitcher current="events" />
+              )}
+
               {/* Quick Actions Dropdown */}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -524,6 +558,8 @@ export default function AdminLayout({
               organizationName: userInfo?.organizationName || null,
               isImpersonating: userInfo?.isImpersonating || false,
               impersonatedOrgId: userInfo?.impersonatedOrgId || null,
+              modulesEnabled: userInfo?.modulesEnabled || null,
+              subscriptionTier: userInfo?.subscriptionTier || null,
             }}
           >
             {children}

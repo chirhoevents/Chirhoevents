@@ -27,7 +27,8 @@ import {
   Mail,
   Trash2,
   RefreshCw,
-  Send
+  Send,
+  Shield
 } from 'lucide-react'
 import { hasAnyMedicalInfo, hasRealMedicalText } from '@/lib/medical-info'
 import { liabilityFormNeedsApproval } from '@/lib/liability-form-approval'
@@ -44,6 +45,7 @@ interface Participant {
   age: number | null
   gender: string | null
   participantType: string | null
+  clergyRoleLabel?: string | null
   formStatus: string
   formId: string | null
   parentEmail: string | null
@@ -55,10 +57,43 @@ interface Participant {
   tShirtSize: string | null
   emergencyContact1Name: string | null
   emergencyContact1Phone: string | null
+  emergencyContact1Relation?: string | null
+  emergencyContact2Name?: string | null
+  emergencyContact2Phone?: string | null
+  emergencyContact2Relation?: string | null
+  participantEmail?: string | null
+  participantPhone?: string | null
+  dateOfBirth?: string | null
+  adaAccommodations?: string | null
+  insuranceProvider?: string | null
+  insurancePolicyNumber?: string | null
+  insuranceGroupNumber?: string | null
+  dioceseOfIncardination?: string | null
+  currentAssignment?: string | null
+  completedByEmail?: string | null
+  certificates?: ParticipantCertificate[]
   completedAt: string | null
   approvedAt: string | null
   approvedByName: string | null
   deniedReason: string | null
+}
+
+interface ParticipantCertificate {
+  id: string
+  status: 'pending' | 'verified' | 'rejected' | 'expired'
+  programName: string | null
+  completionDate: string | null
+  expirationDate: string | null
+  fileUrl: string | null
+  originalFilename: string | null
+  uploadedAt: string
+}
+
+const CERT_STATUS_STYLES: Record<ParticipantCertificate['status'], { label: string; className: string }> = {
+  verified: { label: 'Cert Verified', className: 'bg-green-50 border-green-200 text-green-700' },
+  pending: { label: 'Cert Needs Review', className: 'bg-yellow-50 border-yellow-200 text-yellow-700' },
+  rejected: { label: 'Cert Rejected', className: 'bg-red-50 border-red-200 text-red-700' },
+  expired: { label: 'Cert Expired', className: 'bg-red-50 border-red-200 text-red-700' },
 }
 
 interface Group {
@@ -71,6 +106,7 @@ interface Group {
   pendingCount: number
   deniedCount: number
   pendingParentCount: number
+  participantMatch?: boolean
   isAtCapacity: boolean
   isOverCapacity: boolean
   willExceedCapacity: boolean
@@ -82,6 +118,7 @@ interface Group {
   femaleYouthCount: number
   maleChaperoneCount: number
   femaleChaperoneCount: number
+  chaperoneRatio: number
   participants: Participant[]
 }
 
@@ -140,12 +177,20 @@ export function LiabilityFormsTab({ eventId, onUpdate }: LiabilityFormsTabProps)
     status: 'all',
     searchTerm: ''
   })
+  // Debounced copy of the search box so typing doesn't refetch on every keystroke
+  const [searchQuery, setSearchQuery] = useState('')
   const [loading, setLoading] = useState(true)
+  const [hasLoaded, setHasLoaded] = useState(false)
+
+  useEffect(() => {
+    const timer = setTimeout(() => setSearchQuery(filters.searchTerm.trim()), 300)
+    return () => clearTimeout(timer)
+  }, [filters.searchTerm])
 
   useEffect(() => {
     fetchGroups()
     fetchStaff()
-  }, [eventId, filters])
+  }, [eventId, filters.status, searchQuery])
 
   async function fetchGroups() {
     setLoading(true)
@@ -153,7 +198,7 @@ export function LiabilityFormsTab({ eventId, onUpdate }: LiabilityFormsTabProps)
       const token = await getToken()
       const params = new URLSearchParams({
         status: filters.status,
-        search: filters.searchTerm
+        search: searchQuery
       })
 
       const response = await fetch(
@@ -161,13 +206,19 @@ export function LiabilityFormsTab({ eventId, onUpdate }: LiabilityFormsTabProps)
         { headers: token ? { 'Authorization': `Bearer ${token}` } : {} }
       )
       if (response.ok) {
-        const data = await response.json()
+        const data: Group[] = await response.json()
         setGroups(data)
+        // Expand groups that matched on a participant name so the person is visible
+        const matched = data.filter((g) => g.participantMatch).map((g) => g.id)
+        if (matched.length > 0) {
+          setExpandedGroups((prev) => new Set([...prev, ...matched]))
+        }
       }
     } catch (error) {
       console.error('Failed to fetch groups:', error)
     } finally {
       setLoading(false)
+      setHasLoaded(true)
     }
   }
 
@@ -200,7 +251,7 @@ export function LiabilityFormsTab({ eventId, onUpdate }: LiabilityFormsTabProps)
       const token = await getToken()
       const params = new URLSearchParams({
         status: filters.status,
-        search: filters.searchTerm,
+        search: searchQuery,
       })
       const response = await fetch(
         `/api/admin/events/${eventId}/poros-liability/staff?${params}`,
@@ -313,7 +364,9 @@ export function LiabilityFormsTab({ eventId, onUpdate }: LiabilityFormsTabProps)
     setExpandedGroups(newExpanded)
   }
 
-  if (loading) {
+  // Only replace the whole tab with a spinner on first load — unmounting the
+  // filters on every refetch would drop focus from the search box mid-typing.
+  if (!hasLoaded) {
     return (
       <div className="flex items-center justify-center py-12">
         <Loader2 className="w-8 h-8 animate-spin text-[#1E3A5F]" />
@@ -489,7 +542,13 @@ export function LiabilityFormsTab({ eventId, onUpdate }: LiabilityFormsTabProps)
 
       {/* Groups List */}
       <div className="space-y-3">
-        {groups.length === 0 ? (
+        {loading && (
+          <div className="flex items-center gap-2 text-sm text-gray-500">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            Loading…
+          </div>
+        )}
+        {groups.length === 0 && !loading ? (
           <Card className="p-8 text-center text-gray-500 bg-white border-[#D1D5DB]">
             <FileText className="w-12 h-12 mx-auto mb-3 text-gray-400" />
             <p>No liability forms found</p>
@@ -670,20 +729,26 @@ export function LiabilityFormsTab({ eventId, onUpdate }: LiabilityFormsTabProps)
                   </div>
 
                   {/* Safe Environment Gender Ratio — chaperones present relative to
-                      youth of the same gender, based on actual submitted forms */}
+                      youth of the same gender, based on actual submitted forms,
+                      checked against this event's ratio (informational only) */}
                   <div className="flex flex-wrap gap-2 mb-4 pb-4 border-b">
                     {([
                       { label: 'Male', youth: group.maleYouthCount, chaperones: group.maleChaperoneCount },
                       { label: 'Female', youth: group.femaleYouthCount, chaperones: group.femaleChaperoneCount },
                     ] as const).map(({ label, youth, chaperones }) => {
                       const noSameGenderChaperone = youth > 0 && chaperones === 0
+                      const ratio = group.chaperoneRatio
+                      const chaperonesNeeded = Math.ceil(youth / ratio)
+                      const overRatio = !noSameGenderChaperone && chaperones < chaperonesNeeded
                       return (
                         <div
                           key={label}
                           className={`px-3 py-2 rounded-lg flex-1 min-w-[160px] border ${
                             noSameGenderChaperone
                               ? 'bg-red-50 border-red-300'
-                              : 'bg-gray-50 border-gray-200'
+                              : overRatio
+                                ? 'bg-amber-50 border-amber-300'
+                                : 'bg-gray-50 border-gray-200'
                           }`}
                         >
                           <div className="text-xs text-gray-700 font-medium">
@@ -702,6 +767,12 @@ export function LiabilityFormsTab({ eventId, onUpdate }: LiabilityFormsTabProps)
                               No {label.toLowerCase()} chaperone on file
                             </div>
                           )}
+                          {overRatio && (
+                            <div className="text-xs text-amber-700 font-medium mt-1">
+                              Over {ratio}:1 — needs {chaperonesNeeded - chaperones} more {label.toLowerCase()}{' '}
+                              chaperone{chaperonesNeeded - chaperones === 1 ? '' : 's'}
+                            </div>
+                          )}
                         </div>
                       )
                     })}
@@ -715,7 +786,7 @@ export function LiabilityFormsTab({ eventId, onUpdate }: LiabilityFormsTabProps)
                     <div className="space-y-2">
                       {group.participants.map((participant, index) => (
                         <ParticipantRow
-                          key={participant.id}
+                          key={participant.formId || participant.id}
                           participant={participant}
                           possibleDuplicate={isPossibleDuplicate(group.participants, index)}
                           eventId={eventId}
@@ -1016,6 +1087,55 @@ function ParticipantRow({
   const [processing, setProcessing] = useState(false)
   const [editingEmail, setEditingEmail] = useState(false)
   const [draftParentEmail, setDraftParentEmail] = useState(participant.parentEmail || '')
+  const [showCertUpload, setShowCertUpload] = useState(false)
+  const [certFile, setCertFile] = useState<File | null>(null)
+  const [certProgram, setCertProgram] = useState('')
+  const [certCompletionDate, setCertCompletionDate] = useState('')
+  const [certExpirationDate, setCertExpirationDate] = useState('')
+  const [certMarkVerified, setCertMarkVerified] = useState(true)
+
+  async function handleUploadCertificate() {
+    if (!participant.formId || !certFile) return
+
+    setProcessing(true)
+    try {
+      const token = await getToken()
+      const body = new FormData()
+      body.append('file', certFile)
+      if (certProgram.trim()) body.append('programName', certProgram.trim())
+      if (certCompletionDate) body.append('completionDate', certCompletionDate)
+      if (certExpirationDate) body.append('expirationDate', certExpirationDate)
+      body.append('markVerified', certMarkVerified ? 'true' : 'false')
+
+      const response = await fetch(
+        `/api/admin/events/${eventId}/poros-liability/forms/${participant.formId}/certificate`,
+        {
+          method: 'POST',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          body,
+        }
+      )
+
+      const data = await response.json().catch(() => ({}))
+      if (response.ok) {
+        alert(`Safe Environment certificate uploaded for ${participant.firstName} ${participant.lastName}.`)
+        setShowCertUpload(false)
+        setCertFile(null)
+        setCertProgram('')
+        setCertCompletionDate('')
+        setCertExpirationDate('')
+        setCertMarkVerified(true)
+        onUpdate()
+      } else {
+        alert(`Failed to upload: ${data.error || 'Unknown error'}`)
+      }
+    } catch (error) {
+      console.error('Certificate upload error:', error)
+      alert('Failed to upload certificate')
+    } finally {
+      setProcessing(false)
+    }
+  }
 
   async function handleResendToParent(overrideParentEmail?: string) {
     if (!participant.formId) return
@@ -1183,10 +1303,55 @@ function ParticipantRow({
     }
   }
 
+  async function handleCertificateDecision(cert: ParticipantCertificate, action: 'verify' | 'reject') {
+    let body: Record<string, string | null>
+    if (action === 'reject') {
+      const reason = prompt(`Enter reason for rejecting ${participant.firstName} ${participant.lastName}'s certificate:`)
+      if (!reason) return
+      body = { reason }
+    } else {
+      if (!confirm(`Mark ${participant.firstName} ${participant.lastName}'s Safe Environment certificate as verified?`)) return
+      body = { notes: null }
+    }
+
+    setProcessing(true)
+    try {
+      const token = await getToken()
+      const response = await fetch(
+        `/api/admin/events/${eventId}/poros-liability/certificates/${cert.id}/${action}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(body),
+        }
+      )
+
+      if (response.ok) {
+        onUpdate()
+      } else {
+        const error = await response.json().catch(() => ({}))
+        alert(`Failed to ${action} certificate: ${error.error || 'Unknown error'}`)
+      }
+    } catch (error) {
+      console.error(`Certificate ${action} error:`, error)
+      alert(`Failed to ${action} certificate`)
+    } finally {
+      setProcessing(false)
+    }
+  }
+
   const hasMedicalInfo = hasAnyMedicalInfo(participant)
 
   // Youth (under 18) forms don't require admin approval
   const isYouth = !liabilityFormNeedsApproval(participant.participantType, participant.age)
+
+  const certificates = participant.certificates || []
+  const latestCert = certificates[0]
+  const formSubmitted = participant.formStatus !== 'pending_parent' && !!participant.completedAt
+  const showCertInfo = !isYouth && participant.formStatus !== 'pending_parent'
 
   return (
     <div className="border rounded-lg overflow-hidden">
@@ -1218,7 +1383,7 @@ function ParticipantRow({
               <div className="text-sm text-gray-600">
                 Age: {participant.age || 'N/A'} |{' '}
                 {participant.gender || 'N/A'} |{' '}
-                {participant.participantType?.replace('_', ' ')}
+                {participant.clergyRoleLabel || participant.participantType?.replace('_', ' ')}
                 {participant.formStatus === 'pending_parent' && (
                   <span className="ml-2 text-orange-600 font-medium">Waiting on Parent</span>
                 )}
@@ -1246,6 +1411,27 @@ function ParticipantRow({
               </div>
             )}
 
+            {/* Safe Environment certificate status (adults only) */}
+            {showCertInfo && (
+              latestCert ? (
+                <div
+                  className={`px-2 py-1 border rounded text-xs flex items-center gap-1 ${CERT_STATUS_STYLES[latestCert.status].className}`}
+                  title="Safe Environment certificate status"
+                >
+                  <Shield className="w-3 h-3" />
+                  {CERT_STATUS_STYLES[latestCert.status].label}
+                </div>
+              ) : (
+                <div
+                  className="px-2 py-1 border rounded text-xs flex items-center gap-1 bg-gray-50 border-gray-200 text-gray-500"
+                  title="No Safe Environment certificate has been submitted"
+                >
+                  <Shield className="w-3 h-3" />
+                  No Cert
+                </div>
+              )
+            )}
+
             {/* Shirt Size */}
             {participant.tShirtSize && (
               <div className="text-xs text-gray-500">
@@ -1261,7 +1447,7 @@ function ParticipantRow({
             size="sm"
             variant="ghost"
             onClick={() => setShowDetails(!showDetails)}
-            title="View Details"
+            title="View submitted form & certificate"
           >
             <Eye className="w-4 h-4" />
           </Button>
@@ -1363,6 +1549,21 @@ function ParticipantRow({
             <span className="text-xs text-gray-500 px-2">No approval needed</span>
           )}
 
+          {/* Admin upload of a Safe Environment certificate on the adult's behalf */}
+          {!isYouth && participant.formId && participant.formStatus !== 'pending_parent' && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setShowCertUpload(!showCertUpload)}
+              disabled={processing}
+              title="Upload a Safe Environment certificate on their behalf"
+              className="text-xs border-purple-300 text-purple-700 hover:bg-purple-50"
+            >
+              <Shield className="w-4 h-4 mr-1" />
+              Upload Cert
+            </Button>
+          )}
+
           {participant.formId && participant.formStatus !== 'pending_parent' && (
             <Button
               size="sm"
@@ -1378,9 +1579,199 @@ function ParticipantRow({
         </div>
       </div>
 
+      {/* Safe Environment Certificate Upload Panel */}
+      {showCertUpload && (
+        <div className="p-4 bg-purple-50 border-t border-purple-200">
+          <h4 className="font-semibold text-purple-900 mb-1 flex items-center gap-2">
+            <Shield className="w-4 h-4" />
+            Upload Safe Environment Certificate for {participant.firstName} {participant.lastName}
+          </h4>
+          <p className="text-xs text-purple-700 mb-3">
+            Use this when a certificate was sent to you directly (e.g. by email). PDF, PNG, JPG, or WEBP up to 10MB.
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+            <div className="md:col-span-2">
+              <label className="text-gray-700 mb-1 block">Certificate file *</label>
+              <Input
+                type="file"
+                accept="application/pdf,image/png,image/jpeg,image/webp"
+                onChange={(e) => setCertFile(e.target.files?.[0] || null)}
+              />
+            </div>
+            <div className="md:col-span-2">
+              <label className="text-gray-700 mb-1 block">Program name (optional)</label>
+              <Input
+                placeholder="e.g. VIRTUS Protecting God's Children"
+                value={certProgram}
+                onChange={(e) => setCertProgram(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="text-gray-700 mb-1 block">Completion date (optional)</label>
+              <Input
+                type="date"
+                value={certCompletionDate}
+                onChange={(e) => setCertCompletionDate(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="text-gray-700 mb-1 block">Expiration date (optional)</label>
+              <Input
+                type="date"
+                value={certExpirationDate}
+                onChange={(e) => setCertExpirationDate(e.target.value)}
+              />
+            </div>
+            <label className="md:col-span-2 flex items-center gap-2 text-gray-700">
+              <input
+                type="checkbox"
+                checked={certMarkVerified}
+                onChange={(e) => setCertMarkVerified(e.target.checked)}
+              />
+              Mark as verified (I&apos;ve reviewed this certificate)
+            </label>
+          </div>
+          <div className="flex gap-2 mt-3">
+            <Button
+              size="sm"
+              className="bg-purple-600 hover:bg-purple-700 text-white"
+              onClick={handleUploadCertificate}
+              disabled={processing || !certFile}
+            >
+              {processing ? (
+                <Loader2 className="w-4 h-4 mr-1 animate-spin" />
+              ) : (
+                <Shield className="w-4 h-4 mr-1" />
+              )}
+              {processing ? 'Uploading…' : 'Upload Certificate'}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setShowCertUpload(false)}
+              disabled={processing}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Details Panel */}
       {showDetails && (
         <div className="p-4 bg-gray-50 border-t">
+          {/* Submitted Liability Form */}
+          <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded-lg flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="font-medium text-blue-900 flex items-center gap-2">
+                <FileText className="w-4 h-4" />
+                Liability Form
+              </h4>
+              <p className="text-sm text-blue-700">
+                {formSubmitted
+                  ? `Submitted ${new Date(participant.completedAt!).toLocaleString()}${participant.completedByEmail ? ` by ${participant.completedByEmail}` : ''}`
+                  : participant.formStatus === 'pending_parent'
+                  ? 'Not submitted yet — waiting on parent to complete it'
+                  : 'Not submitted yet'}
+              </p>
+            </div>
+            {participant.formId && formSubmitted && (
+              <Button
+                size="sm"
+                className="bg-[#1E3A5F] hover:bg-[#1E3A5F]/90 text-white"
+                onClick={() => window.open(`/api/liability/forms/${participant.formId}/pdf?inline=1`, '_blank')}
+              >
+                <Eye className="w-4 h-4 mr-2" />
+                View Submitted Form
+              </Button>
+            )}
+          </div>
+
+          {/* Safe Environment Certificate (adults only) */}
+          {showCertInfo && (
+            <div className="mb-4 p-3 bg-purple-50 border border-purple-200 rounded-lg">
+              <h4 className="font-medium text-purple-900 flex items-center gap-2 mb-2">
+                <Shield className="w-4 h-4" />
+                Safe Environment Certificate
+              </h4>
+              {certificates.length === 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm text-purple-700">No certificate has been submitted yet.</p>
+                  {participant.formId && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-xs border-purple-300 text-purple-700 hover:bg-purple-100"
+                      onClick={() => setShowCertUpload(true)}
+                      disabled={processing}
+                    >
+                      <Shield className="w-4 h-4 mr-1" />
+                      Upload on their behalf
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {certificates.map((cert) => (
+                    <div
+                      key={cert.id}
+                      className="flex flex-wrap items-center justify-between gap-2 p-2 bg-white border border-purple-100 rounded"
+                    >
+                      <div className="text-sm">
+                        <div className="flex items-center gap-2">
+                          <span className={`px-2 py-0.5 border rounded text-xs font-medium ${CERT_STATUS_STYLES[cert.status].className}`}>
+                            {cert.status.toUpperCase()}
+                          </span>
+                          <span className="font-medium">{cert.programName || cert.originalFilename || 'Certificate'}</span>
+                        </div>
+                        <p className="text-xs text-gray-500 mt-1">
+                          Uploaded {new Date(cert.uploadedAt).toLocaleDateString()}
+                          {cert.completionDate && <> | Completed {new Date(cert.completionDate).toLocaleDateString(undefined, { timeZone: 'UTC' })}</>}
+                          {cert.expirationDate && <> | Expires {new Date(cert.expirationDate).toLocaleDateString(undefined, { timeZone: 'UTC' })}</>}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {cert.fileUrl && (
+                          <Button
+                            size="sm"
+                            className="bg-[#1E3A5F] hover:bg-[#1E3A5F]/90 text-white"
+                            onClick={() => window.open(cert.fileUrl!, '_blank')}
+                          >
+                            <Eye className="w-4 h-4 mr-1" />
+                            View Certificate
+                          </Button>
+                        )}
+                        {cert.status === 'pending' && (
+                          <>
+                            <Button
+                              size="sm"
+                              className="bg-green-600 hover:bg-green-700 text-white"
+                              onClick={() => handleCertificateDecision(cert, 'verify')}
+                              disabled={processing}
+                            >
+                              <CheckCircle className="w-4 h-4 mr-1" />
+                              Verify
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="border-red-300 text-red-600 hover:bg-red-50"
+                              onClick={() => handleCertificateDecision(cert, 'reject')}
+                              disabled={processing}
+                            >
+                              <XCircle className="w-4 h-4 mr-1" />
+                              Reject
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
             {/* Medical Information */}
             {hasMedicalInfo && (
@@ -1427,9 +1818,64 @@ function ParticipantRow({
             </div>
             <div>
               <span className="text-gray-600">Emergency Contact:</span>
-              <p className="font-medium">{participant.emergencyContact1Name || 'Not provided'}</p>
+              <p className="font-medium">
+                {participant.emergencyContact1Name || 'Not provided'}
+                {participant.emergencyContact1Relation && (
+                  <span className="text-gray-500 font-normal"> ({participant.emergencyContact1Relation})</span>
+                )}
+              </p>
               <p className="text-xs text-gray-500">{participant.emergencyContact1Phone}</p>
             </div>
+            {participant.emergencyContact2Name && (
+              <div>
+                <span className="text-gray-600">Second Emergency Contact:</span>
+                <p className="font-medium">
+                  {participant.emergencyContact2Name}
+                  {participant.emergencyContact2Relation && (
+                    <span className="text-gray-500 font-normal"> ({participant.emergencyContact2Relation})</span>
+                  )}
+                </p>
+                <p className="text-xs text-gray-500">{participant.emergencyContact2Phone}</p>
+              </div>
+            )}
+            {(participant.participantEmail || participant.participantPhone) && (
+              <div>
+                <span className="text-gray-600">Contact:</span>
+                {participant.participantEmail && <p className="font-medium">{participant.participantEmail}</p>}
+                {participant.participantPhone && <p className="text-xs text-gray-500">{participant.participantPhone}</p>}
+              </div>
+            )}
+            {participant.dateOfBirth && (
+              <div>
+                <span className="text-gray-600">Date of Birth:</span>
+                <p className="font-medium">
+                  {new Date(participant.dateOfBirth).toLocaleDateString(undefined, { timeZone: 'UTC' })}
+                </p>
+              </div>
+            )}
+            {participant.insuranceProvider && (
+              <div>
+                <span className="text-gray-600">Insurance:</span>
+                <p className="font-medium">{participant.insuranceProvider}</p>
+                <p className="text-xs text-gray-500">
+                  {participant.insurancePolicyNumber && <>Policy #{participant.insurancePolicyNumber}</>}
+                  {participant.insuranceGroupNumber && <> | Group #{participant.insuranceGroupNumber}</>}
+                </p>
+              </div>
+            )}
+            {participant.adaAccommodations && (
+              <div>
+                <span className="text-gray-600">ADA Accommodations:</span>
+                <p className="font-medium">{participant.adaAccommodations}</p>
+              </div>
+            )}
+            {(participant.dioceseOfIncardination || participant.currentAssignment) && (
+              <div>
+                <span className="text-gray-600">Diocese / Assignment:</span>
+                {participant.dioceseOfIncardination && <p className="font-medium">{participant.dioceseOfIncardination}</p>}
+                {participant.currentAssignment && <p className="text-xs text-gray-500">{participant.currentAssignment}</p>}
+              </div>
+            )}
             <div>
               <span className="text-gray-600">Submitted:</span>
               <p className="font-medium">
@@ -1465,6 +1911,36 @@ function ParticipantRow({
               </div>
             )}
           </div>
+
+          {/* Review decision, right where the form and certificate were checked */}
+          {!isYouth && participant.formStatus === 'pending' && (
+            <div className="mt-4 pt-3 border-t flex flex-wrap items-center justify-end gap-2">
+              {!latestCert && (
+                <span className="text-xs text-gray-500 mr-auto">
+                  Heads up: no Safe Environment certificate submitted yet.
+                </span>
+              )}
+              <Button
+                size="sm"
+                className="bg-green-600 hover:bg-green-700 text-white"
+                onClick={handleApprove}
+                disabled={processing}
+              >
+                <CheckCircle className="w-4 h-4 mr-1" />
+                Approve Form
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="border-red-300 text-red-600 hover:bg-red-50"
+                onClick={handleDeny}
+                disabled={processing}
+              >
+                <XCircle className="w-4 h-4 mr-1" />
+                Deny Form
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>

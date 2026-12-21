@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { POROS_FROM } from '@/lib/poros-email'
+import { POROS_FROM, buildParentLiabilityFormEmail } from '@/lib/poros-email'
 import { prisma } from '@/lib/prisma'
-import { Resend } from 'resend'
+import { Resend } from '@/lib/resend'
 import { getClerkUserIdFromRequest } from '@/lib/jwt-auth-helper'
+import { rejectIfGroupEventEnded } from '@/lib/group-leader-read-only'
 import { resolveReplyTo } from '@/lib/email-reply-to'
+import { canReceiveParentConsentForm, NOT_A_MINOR_PARENT_FORM_MESSAGE } from '@/lib/youth-age'
 
 const resend = new Resend(process.env.RESEND_API_KEY)
 
@@ -67,6 +69,26 @@ export async function POST(req: NextRequest) {
     let event
 
     if (participant) {
+      const readOnly = await rejectIfGroupEventEnded(participant.groupRegistrationId)
+      if (readOnly) return readOnly
+
+      // This used to run for anyone on the roster. Clicking "Resend Email" on an
+      // adult chaperone's completed row prompted for an address and then created
+      // a brand-new Youth Under 18 form for them (e.g. "Age 60 | youth u18,
+      // waiting on parent") and emailed out a parent-consent link.
+      if (!canReceiveParentConsentForm(participant)) {
+        return NextResponse.json({ error: NOT_A_MINOR_PARENT_FORM_MESSAGE }, { status: 400 })
+      }
+
+      // A signed form is done — creating another blank one just leaves a stray
+      // "waiting on parent" duplicate next to the completed entry.
+      if (participant.liabilityFormCompleted) {
+        return NextResponse.json(
+          { error: "This participant's liability form is already completed and signed, so there is nothing to resend." },
+          { status: 400 }
+        )
+      }
+
       firstName = participant.firstName
       lastName = participant.lastName
       event = participant.groupRegistration.event
@@ -128,6 +150,7 @@ export async function POST(req: NextRequest) {
           id: participantId,
           participantId: null,
           completed: false,
+          formType: 'youth_u18',
           groupRegistration: {
             clerkUserId: userId,
           },
@@ -148,6 +171,9 @@ export async function POST(req: NextRequest) {
           { status: 404 }
         )
       }
+
+      const readOnly = await rejectIfGroupEventEnded(pendingForm.groupRegistrationId!)
+      if (readOnly) return readOnly
 
       firstName = pendingForm.participantFirstName
       lastName = pendingForm.participantLastName
@@ -170,27 +196,20 @@ export async function POST(req: NextRequest) {
     // Send email to parent
     const parentFormUrl = `${process.env.NEXT_PUBLIC_APP_URL}/poros/parent/${liabilityForm.parentToken}`
 
+    const { subject, html } = buildParentLiabilityFormEmail({
+      firstName,
+      lastName,
+      eventName: event.name,
+      parentLink: parentFormUrl,
+      expiresAt: liabilityForm.parentTokenExpiresAt,
+    })
+
     await resend.emails.send({
       from: POROS_FROM,
       reply_to: resolveReplyTo(event.settings, event.organization),
       to: parentEmail,
-      subject: `Liability Form Required for ${firstName} ${lastName}`,
-      html: `
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-          <h2 style="color: #1E3A5F;">Liability Form Required</h2>
-          <p>Hello,</p>
-          <p>Your child, <strong>${firstName} ${lastName}</strong>, is registered to attend <strong>${event.name}</strong>.</p>
-          <p>We need you to complete a liability and medical information form before the event.</p>
-          <p>
-            <a href="${parentFormUrl}" style="display: inline-block; background-color: #9C8466; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; margin: 16px 0;">
-              Complete Liability Form
-            </a>
-          </p>
-          <p style="color: #6B7280; font-size: 14px;">This link will expire in 30 days.</p>
-          <p>If you have any questions, please contact your group leader.</p>
-          <p>Thank you,<br>ChiRho Events Team</p>
-        </div>
-      `,
+      subject,
+      html,
     })
 
     return NextResponse.json({

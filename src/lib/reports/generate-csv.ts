@@ -106,7 +106,48 @@ export function generateFinancialCSV(reportData: any): string {
     { Section: 'By Registration Type', Metric: 'Individual', Value: dollars(br.individual) }
   )
 
+  if (Number(reportData.creditsOwed) > 0) {
+    summaryRows.splice(5, 0, {
+      Section: 'Summary',
+      Metric: 'Refunds / Credits Owed',
+      Value: dollars(reportData.creditsOwed),
+    })
+  }
+  const adj = reportData.adjustmentSummary
+  if (adj && adj.count > 0) {
+    summaryRows.push(
+      { Section: 'Adjustments', Metric: 'Admin Price Changes', Value: dollars(adj.netChange), Count: adj.count },
+      { Section: 'Adjustments', Metric: 'Deposit Kept on Dropped Spots (non-refundable)', Value: dollars(adj.depositsForfeited) },
+      { Section: 'Adjustments', Metric: 'Deposit Waived on Dropped Spots', Value: dollars(adj.depositsWaived) }
+    )
+  }
+
+  const notes: string[] = Array.isArray(reportData.reportNotes) ? reportData.reportNotes : []
+  if (notes.length > 0) {
+    sections.push(
+      'Notes\n' + generateCSV(notes.map((n, i) => ({ '#': i + 1, Note: n })), ['#', 'Note']) + '\n\n'
+    )
+  }
+
   sections.push(generateCSV(summaryRows, ['Section', 'Metric', 'Value', 'Count', 'Average']))
+
+  // ── Adjustments ─────────────────────────────────────────────
+  if (Array.isArray(reportData.adjustments) && reportData.adjustments.length > 0) {
+    const adjRows = reportData.adjustments.map((a: any) => ({
+      Date: a.editedAt ? new Date(a.editedAt).toLocaleDateString() : '',
+      Payer: a.payer,
+      'Registration Type': a.registrationType,
+      'Old Total': dollars(a.oldTotal),
+      'New Total': dollars(a.newTotal),
+      Change: `${a.difference < 0 ? '-' : '+'}${dollars(Math.abs(a.difference))}`,
+      'What Changed': a.note,
+      'Edited By': a.editedBy || '',
+    }))
+    sections.push(
+      '\n\nAdjustments (price changes after sign-up)\n' +
+        generateCSV(adjRows, ['Date', 'Payer', 'Registration Type', 'Old Total', 'New Total', 'Change', 'What Changed', 'Edited By'])
+    )
+  }
 
   // ── Transactions ────────────────────────────────────────────
   if (Array.isArray(reportData.transactions) && reportData.transactions.length > 0) {
@@ -149,6 +190,7 @@ export function generateFinancialCSV(reportData: any): string {
     const balRows = reportData.balancesByRegistration.map((b: any) => ({
       Payer: b.payer,
       'Registration Type': b.registrationType,
+      Spots: b.spots ?? '',
       Status: b.paymentStatus,
       Invoiced: dollars(b.totalAmountDue),
       Paid: dollars(b.amountPaid),
@@ -156,18 +198,40 @@ export function generateFinancialCSV(reportData: any): string {
       'Last Payment Date': b.lastPaymentDate
         ? new Date(b.lastPaymentDate).toLocaleDateString()
         : '',
+      Notes: b.notes || '',
     }))
     sections.push(
       '\n\nBalance by Registration\n' +
         generateCSV(balRows, [
           'Payer',
           'Registration Type',
+          'Spots',
           'Status',
           'Invoiced',
           'Paid',
           'Balance',
           'Last Payment Date',
+          'Notes',
         ])
+    )
+  }
+
+  // ── Pizza fundraiser (separate from registration revenue) ───
+  if (reportData.pizza && reportData.pizza.orders > 0) {
+    const pz = reportData.pizza
+    const pizzaRows = [
+      { Metric: 'Orders', Value: String(pz.orders) },
+      { Metric: 'Pizzas', Value: String(pz.pizzas) },
+      { Metric: 'Collected (net of refunds)', Value: dollars(pz.collected) },
+      { Metric: '  by card', Value: dollars(pz.byMethod?.card) },
+      { Metric: '  via payment link', Value: dollars(pz.byMethod?.external) },
+      { Metric: '  pay later (cash/check)', Value: dollars(pz.byMethod?.payLater) },
+      { Metric: 'Outstanding (unpaid)', Value: dollars(pz.outstanding) },
+      { Metric: 'Refunded', Value: dollars(pz.refunded) },
+    ]
+    sections.push(
+      '\n\nPizza Fundraiser (not included in registration revenue)\n' +
+        generateCSV(pizzaRows, ['Metric', 'Value'])
     )
   }
 
@@ -231,7 +295,60 @@ export function generateRegistrationCSV(reportData: any): string {
     summaryRows.push({ Metric: `Housing - ${type.replace(/_/g, ' ')}`, Value: count })
   })
 
+  if (reportData.spotsSummary) {
+    const ss = reportData.spotsSummary
+    for (const [label, key] of [
+      ['Youth', 'youth'],
+      ['Chaperones', 'chaperones'],
+      ['Clergy', 'clergy'],
+      ['Total', 'total'],
+    ]) {
+      summaryRows.push({ Metric: `Spots Purchased - ${label}`, Value: ss.purchased?.[key] ?? 0 })
+      summaryRows.push({ Metric: `Spots Registered - ${label}`, Value: ss.registered?.[key] ?? 0 })
+    }
+    summaryRows.push({ Metric: 'Spots Unfilled', Value: ss.remaining ?? 0 })
+  }
+
   sections.push(generateCSV(summaryRows, ['Metric', 'Value']))
+
+  // Purchased vs registered spots — one row per group
+  if (Array.isArray(reportData.groupSpots) && reportData.groupSpots.length > 0) {
+    const spotHeaders = [
+      'Group',
+      'Parish',
+      'Group Leader',
+      'Leader Email',
+      'Housing',
+      'Status',
+      'Youth Purchased',
+      'Youth Registered',
+      'Chaperones Purchased',
+      'Chaperones Registered',
+      'Clergy Purchased',
+      'Clergy Registered',
+      'Total Purchased',
+      'Total Registered',
+      'Unfilled Spots',
+    ]
+    const spotRows = reportData.groupSpots.map((g: any) => ({
+      Group: g.name || '',
+      Parish: g.parishName || '',
+      'Group Leader': g.groupLeaderName || '',
+      'Leader Email': g.groupLeaderEmail || '',
+      Housing: g.housingType || '',
+      Status: g.registrationStatus || '',
+      'Youth Purchased': g.purchased?.youth ?? 0,
+      'Youth Registered': g.registered?.youth ?? 0,
+      'Chaperones Purchased': g.purchased?.chaperones ?? 0,
+      'Chaperones Registered': g.registered?.chaperones ?? 0,
+      'Clergy Purchased': g.purchased?.clergy ?? 0,
+      'Clergy Registered': g.registered?.clergy ?? 0,
+      'Total Purchased': g.purchased?.total ?? 0,
+      'Total Registered': g.registered?.total ?? 0,
+      'Unfilled Spots': g.remaining ?? 0,
+    }))
+    sections.push('\n\nPurchased vs Registered Spots by Group\n' + generateCSV(spotRows, spotHeaders))
+  }
 
   // Roster — one row per registered person
   if (Array.isArray(reportData.roster) && reportData.roster.length > 0) {

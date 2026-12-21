@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { POROS_FROM } from '@/lib/poros-email'
 import { prisma } from '@/lib/prisma'
-import { Resend } from 'resend'
+import { Resend } from '@/lib/resend'
 import { randomUUID } from 'crypto'
 import { resolveReplyTo } from '@/lib/email-reply-to'
 import { checkGroupParticipantCapacity, GROUP_CAPACITY_FULL_MESSAGE } from '@/lib/group-participant-capacity'
+import { hasEventEnded, EVENT_ENDED_FORM_MESSAGE } from '@/lib/event-ended'
+import { ageFromDateOfBirth, ADULT_DOB_ON_YOUTH_FORM_MESSAGE } from '@/lib/youth-age'
+import { parentEmailLimitReached, PARENT_EMAIL_LIMIT_MESSAGE } from '@/lib/parent-email-limit'
 
 const resend = new Resend(process.env.RESEND_API_KEY!)
 
@@ -49,12 +52,20 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Validate age is between 12-17
-    if (age < 12 || age > 17) {
+    // Validate age is under 18. No lower limit: events like first Communion
+    // retreats include young children.
+    if (!(age >= 1 && age <= 17)) {
       return NextResponse.json(
-        { error: 'Age must be between 12 and 17 for Youth Under 18 forms' },
+        { error: 'Age must be under 18 for Youth Under 18 forms' },
         { status: 400 }
       )
+    }
+
+    // The typed age above used to be the only check, so an adult's real date
+    // of birth (e.g. 1966) went through as long as the age box said 17 or less.
+    const ageFromDob = ageFromDateOfBirth(date_of_birth)
+    if (ageFromDob !== null && ageFromDob >= 18) {
+      return NextResponse.json({ error: ADULT_DOB_ON_YOUTH_FORM_MESSAGE }, { status: 400 })
     }
 
     // Generate parent token (expires in 7 days)
@@ -87,13 +98,22 @@ export async function POST(request: NextRequest) {
         )
       }
 
+      if (hasEventEnded(individualRegistration.event)) {
+        return NextResponse.json({ error: EVENT_ENDED_FORM_MESSAGE }, { status: 410 })
+      }
+
       eventName = individualRegistration.event.name
       eventStartDate = individualRegistration.event.startDate
-      contactEmail = individualRegistration.email
       replyToAddr = resolveReplyTo(individualRegistration.event.settings, individualRegistration.organization)
+      // No group leader for an individual — questions go to the organizer
+      contactEmail = replyToAddr
 
       // Check if a liability form already exists for this individual
       const existingForm = individualRegistration.liabilityForms[0]
+
+      if (await parentEmailLimitReached(individualRegistration.eventId, parent_email, existingForm?.id)) {
+        return NextResponse.json({ error: PARENT_EMAIL_LIMIT_MESSAGE }, { status: 429 })
+      }
 
       if (existingForm) {
         // Update the existing form with new data and parent token
@@ -153,6 +173,10 @@ export async function POST(request: NextRequest) {
           { error: 'Invalid access code' },
           { status: 404 }
         )
+      }
+
+      if (hasEventEnded(groupRegistration.event)) {
+        return NextResponse.json({ error: EVENT_ENDED_FORM_MESSAGE }, { status: 410 })
       }
 
       eventName = groupRegistration.event.name
@@ -216,6 +240,10 @@ export async function POST(request: NextRequest) {
       const updateTargetId =
         pendingSamePerson?.id ??
         (confirm_duplicate && duplicate_action === 'update' ? existing_form_id : null)
+
+      if (await parentEmailLimitReached(groupRegistration.eventId, parent_email, updateTargetId)) {
+        return NextResponse.json({ error: PARENT_EMAIL_LIMIT_MESSAGE }, { status: 429 })
+      }
 
       if (updateTargetId) {
         const existingForm = await prisma.liabilityForm.findFirst({

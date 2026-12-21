@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { uploadCertificate } from '@/lib/r2/upload-certificate'
 import { getClerkUserIdFromRequest } from '@/lib/jwt-auth-helper'
+import { rejectIfGroupEventEnded } from '@/lib/group-leader-read-only'
 import { incrementOrgStorage } from '@/lib/storage/track-storage'
+import { secureFileLink } from '@/lib/r2/private-files'
 
 export async function POST(request: NextRequest) {
   try {
@@ -12,23 +14,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: 'Unauthorized' },
         { status: 401 }
-      )
-    }
-
-    // Find the group registration linked to this Clerk user
-    const groupRegistration = await prisma.groupRegistration.findFirst({
-      where: { clerkUserId: userId },
-      select: {
-        id: true,
-        organizationId: true,
-        eventId: true,
-      },
-    })
-
-    if (!groupRegistration) {
-      return NextResponse.json(
-        { error: 'No group registration found for this user' },
-        { status: 404 }
       )
     }
 
@@ -47,21 +32,35 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Verify the participant belongs to this group
+    // Verify the participant belongs to a group owned by this user. Looking up
+    // via the participant (rather than findFirst on the user's registrations)
+    // keeps uploads working for leaders with registrations in multiple events.
     const participant = await prisma.participant.findFirst({
       where: {
         id: participantId,
-        groupRegistrationId: groupRegistration.id,
-        participantType: 'chaperone',
+        groupRegistration: { clerkUserId: userId },
+        participantType: {
+          in: ['chaperone', 'priest', 'deacon', 'seminarian', 'religious_sister', 'religious_brother'],
+        },
+      },
+      include: {
+        groupRegistration: {
+          select: { id: true, organizationId: true, eventId: true },
+        },
       },
     })
 
-    if (!participant) {
+    if (!participant || !participant.groupRegistration) {
       return NextResponse.json(
         { error: 'Participant not found or is not a chaperone in this group' },
         { status: 404 }
       )
     }
+
+    const groupRegistration = participant.groupRegistration
+
+    const readOnly = await rejectIfGroupEventEnded(groupRegistration.id)
+    if (readOnly) return readOnly
 
     // Validate file type (PDF only for now)
     if (!file.type.includes('pdf')) {
@@ -133,7 +132,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      certificate,
+      certificate: { ...certificate, fileUrl: secureFileLink('safe-env-cert', certificate.id, certificate.fileUrl) },
     })
   } catch (error) {
     console.error('Error uploading certificate:', error)
