@@ -395,9 +395,9 @@ export async function PUT(
             tripleRoomRemaining: true,
             quadRoomCapacity: true,
             quadRoomRemaining: true,
+            ...EVENT_MODULE_SETTINGS_SELECT,
           },
         },
-        settings: { select: EVENT_MODULE_SETTINGS_SELECT },
       },
     })
 
