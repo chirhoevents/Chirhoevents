@@ -16,6 +16,7 @@ import {
   Share2,
   Mail,
   Edit,
+  Pizza,
 } from 'lucide-react'
 
 // DEMO: hardcoded dashboard data
@@ -269,6 +270,20 @@ export default function GroupLeaderDashboard() {
               </Button>
             </Link>
           </div>
+        </Card>
+
+        {/* Pizza fundraiser (demo) */}
+        <Card className="p-6 bg-white border-[#D1D5DB]">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-lg font-semibold text-[#1E3A5F]">Pizza Fundraiser</h3>
+            <Pizza className="h-6 w-6 text-[#9C8466]" />
+          </div>
+          <p className="text-sm text-[#6B7280] mb-4">
+            Order pizza for your whole group. Orders close Jul 1, 2026.
+          </p>
+          <Link href="/demo/dashboard/group-leader/pizza">
+            <Button className="w-full bg-[#9C8466] hover:bg-[#8B7355] text-white">Order Pizza</Button>
+          </Link>
         </Card>
 
         {/* CARD 6: Quick Actions */}
