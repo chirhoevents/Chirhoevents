@@ -52,6 +52,10 @@ export default function ApplyLateFeeModal({
   const [error, setError] = useState<string | null>(null)
   const [amount, setAmount] = useState('')
   const [notes, setNotes] = useState('')
+  // Email to the group leader is opt-in, never automatic
+  const [notify, setNotify] = useState(false)
+  const [mode, setMode] = useState<'apply' | 'remove'>('apply')
+  const [removeAmount, setRemoveAmount] = useState('')
 
   const authHeaders = async () => {
     const token = await getToken()
@@ -77,6 +81,7 @@ export default function ApplyLateFeeModal({
         if (cancelled) return
         setPreview(data)
         setAmount(data.suggestedAmount != null ? data.suggestedAmount.toFixed(2) : '')
+        setRemoveAmount(data.lateFeesApplied > 0 ? data.lateFeesApplied.toFixed(2) : '')
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : 'Failed to load late fee info')
       } finally {
@@ -93,6 +98,41 @@ export default function ApplyLateFeeModal({
     e.preventDefault()
     setError(null)
 
+    if (single && mode === 'remove') {
+      const amt = parseFloat(removeAmount)
+      if (!amt || amt <= 0) {
+        setError('Please enter a valid amount to remove')
+        return
+      }
+      if (preview && amt > preview.lateFeesApplied + 0.005) {
+        setError(`Cannot remove more than the late fees applied ($${preview.lateFeesApplied.toFixed(2)})`)
+        return
+      }
+      setProcessing(true)
+      try {
+        const res = await fetch(`/api/admin/registrations/${single.id}/late-fee`, {
+          method: 'DELETE',
+          headers: await authHeaders(),
+          body: JSON.stringify({
+            registrationType: single.type,
+            amount: amt,
+            notes,
+            notify,
+          }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data.error || 'Failed to remove late fee')
+        if (notify && !data.emailSent) alert('Late fee removed, but the email could not be sent.')
+        onApplied?.()
+        onClose()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to remove late fee')
+      } finally {
+        setProcessing(false)
+      }
+      return
+    }
+
     if (single) {
       const fee = parseFloat(amount)
       if (!fee || fee <= 0) {
@@ -105,6 +145,7 @@ export default function ApplyLateFeeModal({
     try {
       const headers = await authHeaders()
       const failures: string[] = []
+      const emailFailures: string[] = []
       for (const t of targets) {
         const res = await fetch(`/api/admin/registrations/${t.id}/late-fee`, {
           method: 'POST',
@@ -113,20 +154,30 @@ export default function ApplyLateFeeModal({
             registrationType: t.type,
             ...(single ? { amount: parseFloat(amount) } : { usePercentage: true }),
             notes,
+            notify,
           }),
         })
+        const data = await res.json().catch(() => ({}))
         if (!res.ok) {
-          const data = await res.json().catch(() => ({}))
           failures.push(`${t.name}: ${data.error || 'failed'}`)
+        } else if (notify && !data.emailSent) {
+          emailFailures.push(t.name)
         }
       }
       if (failures.length === targets.length) {
         setError(failures.join('\n'))
         return
       }
+      const notes_: string[] = []
       if (failures.length > 0) {
-        alert(`Late fee applied to ${targets.length - failures.length} of ${targets.length}.\n\nSkipped:\n${failures.join('\n')}`)
+        notes_.push(
+          `Late fee applied to ${targets.length - failures.length} of ${targets.length}.\n\nSkipped:\n${failures.join('\n')}`
+        )
       }
+      if (emailFailures.length > 0) {
+        notes_.push(`The late fee was applied, but the email could not be sent to:\n${emailFailures.join('\n')}`)
+      }
+      if (notes_.length > 0) alert(notes_.join('\n\n'))
       onApplied?.()
       onClose()
     } catch (e) {
@@ -142,7 +193,9 @@ export default function ApplyLateFeeModal({
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-xl font-bold text-[#1E3A5F]">Apply Late Fee</DialogTitle>
+          <DialogTitle className="text-xl font-bold text-[#1E3A5F]">
+            {mode === 'remove' ? 'Remove Late Fee' : 'Apply Late Fee'}
+          </DialogTitle>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -178,6 +231,53 @@ export default function ApplyLateFeeModal({
                   </div>
                 </Card>
 
+                {preview.lateFeesApplied > 0 && (
+                  <div className="flex gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={mode === 'apply' ? 'default' : 'outline'}
+                      onClick={() => setMode('apply')}
+                    >
+                      Add late fee
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={mode === 'remove' ? 'default' : 'outline'}
+                      onClick={() => setMode('remove')}
+                    >
+                      Remove late fee
+                    </Button>
+                  </div>
+                )}
+
+                {mode === 'remove' ? (
+                  <div>
+                    <Label htmlFor="removeAmount">
+                      Amount to Remove <span className="text-red-500">*</span>
+                    </Label>
+                    <div className="relative">
+                      <DollarSign className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-500" />
+                      <Input
+                        id="removeAmount"
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        max={preview.lateFeesApplied}
+                        value={removeAmount}
+                        onChange={(e) => setRemoveAmount(e.target.value)}
+                        className="pl-10"
+                        placeholder="0.00"
+                        required
+                      />
+                    </div>
+                    <p className="text-xs text-gray-500 mt-1">
+                      Defaults to the full ${preview.lateFeesApplied.toFixed(2)} applied. Enter less to
+                      waive only part of it.
+                    </p>
+                  </div>
+                ) : (
                 <div>
                   <Label htmlFor="lateFeeAmount">
                     Late Fee Amount <span className="text-red-500">*</span>
@@ -202,6 +302,7 @@ export default function ApplyLateFeeModal({
                       : 'No late fee percentage is set for this event. Enter an amount.'}
                   </p>
                 </div>
+                )}
               </>
             ) : null
           ) : (
@@ -226,13 +327,43 @@ export default function ApplyLateFeeModal({
             />
           </div>
 
-          {single && fee > 0 && preview && (
+          <label className="flex items-start gap-2 text-sm cursor-pointer">
+            <input
+              type="checkbox"
+              checked={notify}
+              onChange={(e) => setNotify(e.target.checked)}
+              className="mt-1"
+            />
+            <span>
+              Email the {single ? 'group leader' : 'group leaders'} about this{' '}
+              {mode === 'remove' ? 'change' : 'late fee'}
+              <span className="block text-xs text-gray-500">
+                Off by default. Nothing is sent unless you check this.
+              </span>
+            </span>
+          </label>
+
+          {single && mode === 'apply' && fee > 0 && preview && (
             <Card className="p-4 bg-blue-50 border-blue-200">
               <div className="flex items-start gap-2">
                 <AlertCircle className="h-5 w-5 text-blue-600 flex-shrink-0 mt-0.5" />
                 <div className="text-sm text-blue-900">
                   Balance will go from ${preview.amountRemaining.toFixed(2)} to{' '}
                   <strong>${(preview.amountRemaining + fee).toFixed(2)}</strong>
+                </div>
+              </div>
+            </Card>
+          )}
+
+          {single && mode === 'remove' && preview && (parseFloat(removeAmount) || 0) > 0 && (
+            <Card className="p-4 bg-blue-50 border-blue-200">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="h-5 w-5 text-blue-600 flex-shrink-0 mt-0.5" />
+                <div className="text-sm text-blue-900">
+                  Balance will go from ${preview.amountRemaining.toFixed(2)} to{' '}
+                  <strong>
+                    ${Math.max(0, preview.amountRemaining - (parseFloat(removeAmount) || 0)).toFixed(2)}
+                  </strong>
                 </div>
               </div>
             </Card>
@@ -250,7 +381,7 @@ export default function ApplyLateFeeModal({
               className="bg-red-600 hover:bg-red-700"
             >
               {processing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Apply Late Fee
+              {mode === 'remove' ? 'Remove Late Fee' : 'Apply Late Fee'}
             </Button>
           </div>
         </form>
