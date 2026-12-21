@@ -16,6 +16,7 @@ import {
   LogOut,
   Home,
   RefreshCw,
+  Pizza,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -49,6 +50,7 @@ const nav = [
   { name: 'Participants', href: '/demo/dashboard/group-leader/participants', icon: Users },
   { name: 'Certificates', href: '/demo/dashboard/group-leader/certificates', icon: Shield },
   { name: 'Housing', href: '/demo/dashboard/group-leader/housing', icon: Home },
+  { name: 'Pizza Orders', href: '/demo/dashboard/group-leader/pizza', icon: Pizza },
   { name: 'Settings', href: '/demo/dashboard/group-leader/settings', icon: Settings },
 ]
 
