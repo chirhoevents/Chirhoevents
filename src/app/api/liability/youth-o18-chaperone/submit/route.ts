@@ -231,7 +231,7 @@ export async function POST(request: NextRequest) {
                 ${staffCertUploaded ? `
                 <p style="color:#10B981;font-weight:bold;">Your Safe Environment certificate has been uploaded.</p>
                 ` : ''}
-                ${safe_env_cert_upload_later && !staffRegistration.safeEnvironmentCertUrl ? `
+                ${!staffCertUploaded && !staffRegistration.safeEnvironmentCertUrl ? `
                 <div style="background-color:#FEF3C7;border-left:4px solid #F59E0B;padding:16px;border-radius:6px;margin:20px 0;">
                   <p style="margin:0 0 8px 0;color:#92400E;font-weight:bold;">Safe Environment Certificate Still Needed</p>
                   <p style="margin:0;color:#78716C;font-size:14px;">
@@ -317,6 +317,36 @@ export async function POST(request: NextRequest) {
         data: { liabilityFormId: liabilityForm.id },
       })
 
+      // Vendor certs live on the vendor record, like staff certs do on theirs.
+      let vendorCertUploaded = false
+      if (safe_env_cert_file && !safe_env_cert_upload_later) {
+        try {
+          const base64Data = safe_env_cert_file.replace(/^data:[^;]+;base64,/, '')
+          const fileBuffer = Buffer.from(base64Data, 'base64')
+
+          const certUrl = await uploadSafeEnvCert(
+            fileBuffer,
+            safe_env_cert_filename || 'certificate.pdf',
+            'vendor',
+            vendorRegistration.id,
+            vendorRegistration.organizationId
+          )
+
+          await incrementOrgStorage(vendorRegistration.organizationId, fileBuffer.length)
+
+          await prisma.vendorRegistration.update({
+            where: { id: vendorRegistration.id },
+            data: {
+              safeEnvironmentCertUrl: certUrl,
+              safeEnvironmentCertUploadedAt: new Date(),
+            },
+          })
+          vendorCertUploaded = true
+        } catch (uploadError) {
+          console.error('[O18/Chaperone Submit] Failed to upload vendor Safe Environment cert:', uploadError)
+        }
+      }
+
       const pdfUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/api/liability/forms/${liabilityForm.id}/pdf`
       await prisma.liabilityForm.update({
         where: { id: liabilityForm.id },
@@ -342,7 +372,10 @@ export async function POST(request: NextRequest) {
                     Download PDF Copy
                   </a>
                 </div>
-                ${!safe_env_cert_file || safe_env_cert_upload_later ? `
+                ${vendorCertUploaded ? `
+                <p style="color:#10B981;font-weight:bold;">Your Safe Environment certificate has been uploaded.</p>
+                ` : ''}
+                ${!vendorCertUploaded && !vendorRegistration.safeEnvironmentCertUrl ? `
                 <div style="background-color:#FEF3C7;border-left:4px solid #F59E0B;padding:16px;border-radius:6px;margin:20px 0;">
                   <p style="margin:0 0 8px 0;color:#92400E;font-weight:bold;">Safe Environment Certificate Still Needed</p>
                   <p style="margin:0;color:#78716C;font-size:14px;">
