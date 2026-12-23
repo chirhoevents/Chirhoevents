@@ -84,10 +84,18 @@ async function findFile(kind: SecureFileKind, id: string): Promise<FileRecord | 
       if (!vendor) return null
       return { stored: vendor.safeEnvironmentCertUrl, eventId: vendor.eventId, groupRegistrationId: null }
     }
+    case 'individual-cert': {
+      const individual = await prisma.individualRegistration.findUnique({
+        where: { id },
+        select: { safeEnvironmentCertUrl: true, eventId: true },
+      })
+      if (!individual) return null
+      return { stored: individual.safeEnvironmentCertUrl, eventId: individual.eventId, groupRegistrationId: null }
+    }
   }
 }
 
-const KINDS: SecureFileKind[] = ['safe-env-cert', 'participant-cert', 'letter', 'staff-cert', 'vendor-cert']
+const KINDS: SecureFileKind[] = ['safe-env-cert', 'participant-cert', 'letter', 'staff-cert', 'vendor-cert', 'individual-cert']
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function notFound() {

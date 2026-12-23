@@ -11,6 +11,11 @@ import DynamicLiabilityForm, {
   type FormConfig,
 } from '@/components/poros/DynamicLiabilityForm'
 
+// The file travels base64-encoded in the request body, which the host caps at about 4.5 MB
+const MAX_CERT_BYTES = 3 * 1024 * 1024
+const CERT_TOO_LARGE_MESSAGE =
+  'Your certificate file must be under 3 MB. Choose a smaller file, or select "I will submit it later".'
+
 export default function YouthO18ChaperoneForm() {
   const params = useParams()
   const router = useRouter()
@@ -56,6 +61,8 @@ export default function YouthO18ChaperoneForm() {
   const [error, setError] = useState<string | null>(null)
   const [submitted, setSubmitted] = useState(false)
   const [submittedFormId, setSubmittedFormId] = useState<string | null>(null)
+  const [certUploadFailed, setCertUploadFailed] = useState(false)
+  const isGroupCode = !/^(STF|VNDPOR|IND)-/.test(accessCode)
   const [eventName, setEventName] = useState<string | null>(null)
 
   const [capacityChecked, setCapacityChecked] = useState(false)
@@ -188,6 +195,11 @@ export default function YouthO18ChaperoneForm() {
       return
     }
 
+    if (dynValues.safeEnvCertOption === 'upload_now' && certFile && certFile.size > MAX_CERT_BYTES) {
+      setError(CERT_TOO_LARGE_MESSAGE)
+      return
+    }
+
     const cv = getConsentVisibility(formConfig)
     if (cv.showMedicalRelease && !consentData.consentMedical) {
       setError('Medical treatment consent is required')
@@ -231,7 +243,7 @@ export default function YouthO18ChaperoneForm() {
     try {
       // Convert cert file to base64 if present
       let certificateFileData = null
-      if (certFile) {
+      if (certFile && dynValues.safeEnvCertOption === 'upload_now') {
         const reader = new FileReader()
         certificateFileData = await new Promise((resolve, reject) => {
           reader.onload = () => resolve(reader.result)
@@ -289,6 +301,7 @@ export default function YouthO18ChaperoneForm() {
       }
 
       if (data.form_id) setSubmittedFormId(data.form_id)
+      setCertUploadFailed(!!data.certificate_upload_failed)
       setSubmitted(true)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to submit form')
@@ -377,6 +390,14 @@ export default function YouthO18ChaperoneForm() {
             <p className="text-gray-700 mb-4">
               Your liability form has been submitted successfully.
             </p>
+            {certUploadFailed && (
+              <div role="alert" className="bg-red-50 border-l-4 border-red-500 p-4 mb-4 rounded text-left">
+                <p className="text-red-700">
+                  Your form was saved, but your Safe Environment certificate could not be uploaded.
+                  Please send a copy to the event organizer{isGroupCode ? ' or ask your group leader to upload it' : ''}.
+                </p>
+              </div>
+            )}
             <p className="text-gray-600 mb-6">
               A confirmation email has been sent to {basicData.email}.
             </p>

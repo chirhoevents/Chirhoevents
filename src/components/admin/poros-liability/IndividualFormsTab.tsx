@@ -17,6 +17,7 @@ import {
   XCircle,
   Clock,
   Eye,
+  ShieldCheck,
   Download,
   FileText,
   Loader2,
@@ -46,6 +47,7 @@ interface IndividualForm {
   formId: string | null
   formType: string | null
   pdfUrl: string | null
+  safeEnvironmentCertUrl: string | null
   allergies: string | null
   medications: string | null
   medicalConditions: string | null
@@ -374,6 +376,17 @@ function IndividualRow({
               title="Download PDF"
             >
               <Download className="w-4 h-4" />
+            </Button>
+          )}
+
+          {individual.safeEnvironmentCertUrl && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => window.open(individual.safeEnvironmentCertUrl!, '_blank')}
+              title="View Safe Environment Certificate"
+            >
+              <ShieldCheck className="w-4 h-4" />
             </Button>
           )}
 

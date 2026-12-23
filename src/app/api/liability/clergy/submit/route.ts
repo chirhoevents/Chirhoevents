@@ -5,6 +5,9 @@ import { Resend } from '@/lib/resend'
 import { generateLiabilityFormPDF } from '@/lib/pdf/generate-liability-form-pdf'
 import { uploadLiabilityFormPDF } from '@/lib/r2/upload-pdf'
 import { generateParticipantQRCode } from '@/lib/qr-code'
+import { uploadCertificate } from '@/lib/r2/upload-certificate'
+import { uploadSafeEnvCert } from '@/lib/r2/upload-safe-env-cert'
+import { incrementOrgStorage } from '@/lib/storage/track-storage'
 import { resolveReplyTo } from '@/lib/email-reply-to'
 import { sanitizeMedicalText } from '@/lib/medical-info'
 import { getClergyGender } from '@/lib/clergy-roles'
@@ -46,6 +49,12 @@ export async function POST(request: NextRequest) {
       insurance_provider,
       insurance_policy_number,
       insurance_group_number,
+      safe_env_cert_file,
+      safe_env_cert_filename,
+      safe_env_cert_program,
+      safe_env_cert_completion_date,
+      safe_env_cert_expiration_date,
+      safe_env_cert_upload_later,
       signature_full_name,
       signature_initials,
       signature_date,
@@ -87,6 +96,9 @@ export async function POST(request: NextRequest) {
       ip_address: request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown',
       user_agent: request.headers.get('user-agent') || 'unknown',
     }
+
+    // Only set when this event's clergy form has the certificate section on
+    const wantsCertUpload = !!safe_env_cert_file && !safe_env_cert_upload_later
 
     // Staff registration (STF- prefix)
     if (access_code.startsWith('STF-')) {
@@ -162,6 +174,41 @@ export async function POST(request: NextRequest) {
         data: { liabilityFormId: staffLiabilityForm.id },
       })
 
+      // Staff certs live on the staff record, as on the chaperone form
+      let staffCertUploaded = false
+      if (wantsCertUpload) {
+        try {
+          const base64Data = safe_env_cert_file.replace(/^data:[^;]+;base64,/, '')
+          const fileBuffer = Buffer.from(base64Data, 'base64')
+
+          const certUrl = await uploadSafeEnvCert(
+            fileBuffer,
+            safe_env_cert_filename || 'certificate.pdf',
+            'staff',
+            staffRegistration.id,
+            staffRegistration.organizationId
+          )
+
+          await incrementOrgStorage(staffRegistration.organizationId, fileBuffer.length)
+
+          await prisma.staffRegistration.update({
+            where: { id: staffRegistration.id },
+            data: {
+              safeEnvironmentCertUrl: certUrl,
+              safeEnvironmentCertUploadedAt: new Date(),
+            },
+          })
+          staffCertUploaded = true
+        } catch (uploadError) {
+          console.error('[Clergy Submit] Failed to upload staff Safe Environment cert:', uploadError)
+        }
+      }
+      const staffCertNeeded =
+        (wantsCertUpload || safe_env_cert_upload_later) &&
+        !staffCertUploaded &&
+        !staffRegistration.safeEnvironmentCertUrl
+      const staffReplyTo = resolveReplyTo(staffRegistration.event.settings, staffRegistration.event.organization)
+
       const pdfUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/api/liability/forms/${staffLiabilityForm.id}/pdf`
       await prisma.liabilityForm.update({ where: { id: staffLiabilityForm.id }, data: { pdfUrl } })
 
@@ -182,6 +229,19 @@ export async function POST(request: NextRequest) {
                 <div style="text-align: center; margin: 20px 0;">
                   <a href="${pdfUrl}" style="display: inline-block; background-color: #10B981; color: white; padding: 12px 30px; text-decoration: none; border-radius: 6px; font-weight: bold;">Download PDF Copy</a>
                 </div>
+                ${staffCertUploaded ? `
+                <p style="color:#10B981;font-weight:bold;">Your Safe Environment certificate has been uploaded.</p>
+                ` : ''}
+                ${staffCertNeeded ? `
+                <div style="background-color:#FEF3C7;border-left:4px solid #F59E0B;padding:16px;border-radius:6px;margin:20px 0;">
+                  <p style="margin:0 0 8px 0;color:#92400E;font-weight:bold;">Safe Environment Certificate Still Needed</p>
+                  <p style="margin:0;color:#78716C;font-size:14px;">
+                    Please email a copy of your Safe Environment certificate to
+                    <a href="mailto:${staffReplyTo}" style="color:#1E3A5F;">${staffReplyTo}</a>
+                    and the organization will upload it to your record.
+                  </p>
+                </div>
+                ` : ''}
                 <p style="margin-top: 30px;">Pax Christi,<br><strong>ChiRho Events Team</strong></p>
               </div>
             </div>
@@ -191,7 +251,12 @@ export async function POST(request: NextRequest) {
         console.error('[Clergy Submit] Failed to send staff confirmation email:', emailErr)
       }
 
-      return NextResponse.json({ success: true, form_id: staffLiabilityForm.id, pdf_url: pdfUrl })
+      return NextResponse.json({
+        success: true,
+        form_id: staffLiabilityForm.id,
+        pdf_url: pdfUrl,
+        certificate_upload_failed: wantsCertUpload && !staffCertUploaded,
+      })
     }
 
     // Find group registration by access code
@@ -310,6 +375,43 @@ export async function POST(request: NextRequest) {
       // Continue without failing - QR code can be generated later
     }
 
+    // Group certs are SafeEnvironmentCertificate rows on the participant
+    let groupCertUploaded = false
+    if (wantsCertUpload) {
+      try {
+        const base64Data = safe_env_cert_file.replace(/^data:[^;]+;base64,/, '')
+        const fileBuffer = Buffer.from(base64Data, 'base64')
+
+        const fileUrl = await uploadCertificate(
+          fileBuffer,
+          safe_env_cert_filename || 'certificate.pdf',
+          participant.id,
+          groupRegistration.organizationId,
+          groupRegistration.eventId
+        )
+
+        await incrementOrgStorage(groupRegistration.organizationId, fileBuffer.length)
+
+        await prisma.safeEnvironmentCertificate.create({
+          data: {
+            participantId: participant.id,
+            liabilityFormId: liabilityForm.id,
+            organizationId: groupRegistration.organizationId,
+            fileUrl,
+            originalFilename: safe_env_cert_filename,
+            fileSizeBytes: BigInt(fileBuffer.length),
+            programName: safe_env_cert_program,
+            completionDate: safe_env_cert_completion_date ? new Date(safe_env_cert_completion_date) : null,
+            expirationDate: safe_env_cert_expiration_date ? new Date(safe_env_cert_expiration_date) : null,
+            status: 'pending',
+          },
+        })
+        groupCertUploaded = true
+      } catch (uploadError) {
+        console.error('[Clergy Submit] Failed to upload certificate:', uploadError)
+      }
+    }
+
     // Generate PDF URL (using API endpoint for now until R2 is set up)
     const pdfUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/api/liability/forms/${liabilityForm.id}/pdf`
 
@@ -336,6 +438,12 @@ export async function POST(request: NextRequest) {
                      clergy_title === 'sister' ? 'Sister' :
                      clergy_title === 'brother' ? 'Brother' : ''
 
+    const certMessage = groupCertUploaded
+      ? '<p style="color: #10B981; font-weight: bold;">Your safe environment certificate has been uploaded and is pending verification.</p>'
+      : wantsCertUpload || safe_env_cert_upload_later
+      ? '<p style="color: #F59E0B; font-weight: bold;">Please upload your safe environment certificate through the Group Leader Portal.</p>'
+      : ''
+
     // Send confirmation email to clergy member
     try {
       await resend.emails.send({
@@ -361,6 +469,8 @@ export async function POST(request: NextRequest) {
               <h1 style="color: #1E3A5F; text-align: center;">✅ Form Completed!</h1>
 
               <p>Thank you, ${greeting} ${last_name}, for completing your liability form for <strong>${groupRegistration.event.name}</strong>.</p>
+
+              ${certMessage}
 
               ${pdfUrl ? `
                 <div style="text-align: center; margin: 20px 0;">
@@ -443,6 +553,7 @@ export async function POST(request: NextRequest) {
       success: true,
       form_id: liabilityForm.id,
       pdf_url: pdfUrl,
+      certificate_upload_failed: wantsCertUpload && !groupCertUploaded,
     })
   } catch (error) {
     console.error('Clergy submit error:', error)
