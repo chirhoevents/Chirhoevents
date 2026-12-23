@@ -32,6 +32,7 @@ import {
 } from 'lucide-react'
 import { hasAnyMedicalInfo, hasRealMedicalText } from '@/lib/medical-info'
 import { liabilityFormNeedsApproval } from '@/lib/liability-form-approval'
+import { SafeEnvReminderControl } from './SafeEnvReminderControl'
 
 interface LiabilityFormsTabProps {
   eventId: string
@@ -442,6 +443,7 @@ export function LiabilityFormsTab({ eventId, onUpdate }: LiabilityFormsTabProps)
       {/* Staff & Vendors Section */}
       {staffStats !== null && (
         <div className="space-y-3">
+          <SafeEnvReminderControl eventId={eventId} />
           <Card className="overflow-hidden bg-white border-[#D1D5DB]">
             <div
               className="p-4 bg-gray-50 cursor-pointer hover:bg-gray-100 transition"

@@ -82,6 +82,12 @@ ALTER TABLE "event_settings" ADD COLUMN IF NOT EXISTS "vendor_leads_share_phone"
 ALTER TABLE "event_settings" ADD COLUMN IF NOT EXISTS "vendor_leads_share_group" BOOLEAN NOT NULL DEFAULT false;
 COMMIT;
 
+-- Staff/vendor certificate reminder (every event_settings query selects these)
+BEGIN;
+ALTER TABLE "event_settings" ADD COLUMN IF NOT EXISTS "safe_env_reminder_days_before" INTEGER;
+ALTER TABLE "event_settings" ADD COLUMN IF NOT EXISTS "safe_env_reminder_sent_at" TIMESTAMPTZ(6);
+COMMIT;
+
 -- Drop the old poros_confession_times table if it exists (we use poros_confessions now)
 BEGIN;
 DROP TABLE IF EXISTS "poros_confession_times" CASCADE;
@@ -229,6 +235,9 @@ BEGIN
   END IF;
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='surveys' AND column_name='scheduled_send_claimed_at') THEN
     RAISE EXCEPTION 'Schema drift after db push: surveys.scheduled_send_claimed_at is missing';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='event_settings' AND column_name='safe_env_reminder_sent_at') THEN
+    RAISE EXCEPTION 'Schema drift after db push: event_settings.safe_env_reminder_sent_at is missing';
   END IF;
 END $$;
 SQLEOF

@@ -36,6 +36,10 @@
       "schedule": "*/5 * * * *"
     },
     {
+      "path": "/api/cron/safe-env-reminders",
+      "schedule": "20 14 * * *"
+    },
+    {
       "path": "/api/cron/pizza-reminders",
       "schedule": "10 * * * *"
     }
