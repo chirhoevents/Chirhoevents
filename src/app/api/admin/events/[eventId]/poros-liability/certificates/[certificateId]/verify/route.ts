@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { verifyFormsEditAccess } from '@/lib/api-auth'
 import { canAccessOrganization } from '@/lib/auth-utils'
+import { parseCertificateDate } from '@/lib/safe-env-certificates'
 
 export async function POST(
   request: NextRequest,
@@ -20,9 +21,11 @@ export async function POST(
 
     // Parse body safely - notes is optional
     let notes: string | null = null
+    let expirationInput: unknown = null
     try {
       const body = await request.json()
       notes = body?.notes || null
+      expirationInput = body?.expirationDate || null
     } catch {
       // Body might be empty or invalid, that's ok
     }
@@ -43,6 +46,16 @@ export async function POST(
       return NextResponse.json({ error: 'Access denied' }, { status: 403 })
     }
 
+    // Staff and vendor uploads by an admin carry no dates, so the reviewer can
+    // record the expiration while verifying
+    const expirationDate = parseCertificateDate(expirationInput)
+    if (expirationInput && !expirationDate) {
+      return NextResponse.json(
+        { error: 'Expiration date must be in YYYY-MM-DD format' },
+        { status: 400 }
+      )
+    }
+
     // Update to verified
     const updated = await prisma.safeEnvironmentCertificate.update({
       where: { id: certificateId },
@@ -50,6 +63,7 @@ export async function POST(
         status: 'verified',
         verifiedByUserId: user!.id,
         verifiedAt: new Date(),
+        ...(expirationDate ? { expirationDate } : {}),
       },
     })
 

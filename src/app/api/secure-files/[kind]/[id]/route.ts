@@ -29,13 +29,20 @@ async function findFile(kind: SecureFileKind, id: string): Promise<FileRecord | 
         select: {
           fileUrl: true,
           participant: { select: { groupRegistrationId: true, groupRegistration: { select: { eventId: true } } } },
+          staffRegistration: { select: { eventId: true } },
+          vendorRegistration: { select: { eventId: true } },
         },
       })
       if (!cert) return null
+      // Staff and vendor certificates have no group, so only admins pass
       return {
         stored: cert.fileUrl,
-        eventId: cert.participant.groupRegistration.eventId,
-        groupRegistrationId: cert.participant.groupRegistrationId,
+        eventId:
+          cert.participant?.groupRegistration.eventId ??
+          cert.staffRegistration?.eventId ??
+          cert.vendorRegistration?.eventId ??
+          null,
+        groupRegistrationId: cert.participant?.groupRegistrationId ?? null,
       }
     }
     case 'participant-cert': {

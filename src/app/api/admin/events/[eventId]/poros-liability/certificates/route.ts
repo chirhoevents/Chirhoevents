@@ -2,6 +2,12 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { verifyFormsViewAccess } from '@/lib/api-auth'
 import { secureFileLink } from '@/lib/r2/private-files'
+import {
+  certificateHolder,
+  certificateHolderInclude,
+  effectiveCertificateStatus,
+  eventCertificateWhere,
+} from '@/lib/safe-env-certificates'
 
 export async function GET(
   request: NextRequest,
@@ -21,18 +27,10 @@ export async function GET(
     )
     if (error) return error
 
-    // Build where clause - filter by organization and participants in this event
+    // Every certificate for this event: chaperones, staff and vendors
     const whereClause: any = {
       organizationId: effectiveOrgId,
-      participant: {
-        groupRegistration: {
-          eventId: eventId,
-        },
-      },
-    }
-
-    if (status !== 'all') {
-      whereClause.status = status
+      ...eventCertificateWhere(eventId),
     }
 
     if (certificateType !== 'all') {
@@ -58,58 +56,46 @@ export async function GET(
             lastName: true,
           },
         },
-        participant: {
-          select: {
-            id: true,
-            firstName: true,
-            lastName: true,
-            groupRegistration: {
-              select: {
-                groupName: true,
-                parishName: true,
-              },
-            },
-          },
-        },
+        ...certificateHolderInclude,
       },
       orderBy: [{ status: 'asc' }, { uploadedAt: 'desc' }],
     })
 
     // Format response
     type CertificateResult = typeof certificates[number]
-    const formattedCertificates = certificates.map((cert: CertificateResult) => ({
-      id: cert.id,
-      certificateHolderName: cert.participant
-        ? `${cert.participant.firstName} ${cert.participant.lastName}`
-        : 'Unknown',
-      participantName: cert.participant
-        ? `${cert.participant.firstName} ${cert.participant.lastName}`
-        : 'Unknown',
-      groupName: cert.participant?.groupRegistration?.groupName || 'Unknown Group',
-      parishName: cert.participant?.groupRegistration?.parishName || null,
-      certificateType: cert.programName?.toLowerCase().includes('virtus')
-        ? 'virtus_training'
-        : cert.programName?.toLowerCase().includes('background')
-        ? 'background_check'
-        : 'other',
-      programName: cert.programName,
-      issueDate: cert.completionDate?.toISOString() || null,
-      expirationDate: cert.expirationDate?.toISOString() || null,
-      certificateNumber: null,
-      issuingOrganization: null,
-      fileUrl: secureFileLink('safe-env-cert', cert.id, cert.fileUrl),
-      originalFilename: cert.originalFilename,
-      verificationStatus: cert.status,
-      verifiedAt: cert.verifiedAt?.toISOString() || null,
-      verifiedByName: cert.verifiedBy
-        ? `${cert.verifiedBy.firstName} ${cert.verifiedBy.lastName}`
-        : null,
-      verificationNotes: null,
-      uploadedAt: cert.uploadedAt.toISOString(),
-      uploadedByName: cert.uploadedBy
-        ? `${cert.uploadedBy.firstName} ${cert.uploadedBy.lastName}`
-        : null,
-    }))
+    const formattedCertificates = certificates.map((cert: CertificateResult) => {
+      const holder = certificateHolder(cert)
+      return {
+        id: cert.id,
+        holderType: holder.type,
+        certificateHolderName: holder.name,
+        participantName: holder.name,
+        groupName: holder.group,
+        parishName: holder.parish,
+        certificateType: cert.programName?.toLowerCase().includes('virtus')
+          ? 'virtus_training'
+          : cert.programName?.toLowerCase().includes('background')
+          ? 'background_check'
+          : 'other',
+        programName: cert.programName,
+        issueDate: cert.completionDate?.toISOString() || null,
+        expirationDate: cert.expirationDate?.toISOString() || null,
+        certificateNumber: null,
+        issuingOrganization: null,
+        fileUrl: secureFileLink('safe-env-cert', cert.id, cert.fileUrl),
+        originalFilename: cert.originalFilename,
+        verificationStatus: effectiveCertificateStatus(cert),
+        verifiedAt: cert.verifiedAt?.toISOString() || null,
+        verifiedByName: cert.verifiedBy
+          ? `${cert.verifiedBy.firstName} ${cert.verifiedBy.lastName}`
+          : null,
+        verificationNotes: null,
+        uploadedAt: cert.uploadedAt.toISOString(),
+        uploadedByName: cert.uploadedBy
+          ? `${cert.uploadedBy.firstName} ${cert.uploadedBy.lastName}`
+          : null,
+      }
+    }).filter((cert) => status === 'all' || cert.verificationStatus === status)
 
     return NextResponse.json(formattedCertificates)
   } catch (error) {

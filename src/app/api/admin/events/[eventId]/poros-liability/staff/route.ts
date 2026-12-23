@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { verifyFormsViewAccess } from '@/lib/api-auth'
+import { secureFileLink } from '@/lib/r2/private-files'
+import { effectiveCertificateStatus } from '@/lib/safe-env-certificates'
 
 export async function GET(
   request: NextRequest,
@@ -131,7 +133,85 @@ export async function GET(
       }
     }
 
-    // Stats (always over all staff, ignoring status filter)
+    // Vendor contacts fill out the same form, but live on the vendor
+    // registration rather than a staff registration
+    const vendorRegs = await prisma.vendorRegistration.findMany({
+      where: {
+        eventId,
+        AND: [
+          {
+            OR: [
+              { liabilityFormId: { not: null } },
+              { status: 'approved', porosAccessCode: { not: null } },
+              { safeEnvironmentCertificates: { some: {} } },
+            ],
+          },
+          ...(searchTerm
+            ? [{
+                OR: [
+                  { contactFirstName: { contains: searchTerm, mode: 'insensitive' as const } },
+                  { contactLastName: { contains: searchTerm, mode: 'insensitive' as const } },
+                  { businessName: { contains: searchTerm, mode: 'insensitive' as const } },
+                  { email: { contains: searchTerm, mode: 'insensitive' as const } },
+                ],
+              }]
+            : []),
+        ],
+      },
+      include: {
+        liabilityForm: { include: { approvedBy: { select: { firstName: true, lastName: true } } } },
+      },
+      orderBy: [{ contactLastName: 'asc' }, { contactFirstName: 'asc' }],
+    })
+
+    for (const v of vendorRegs) {
+      const m = buildMember(
+        {
+          id: v.id,
+          firstName: v.contactFirstName,
+          lastName: v.contactLastName,
+          email: v.email,
+          phone: v.phone,
+          role: `Vendor contact - ${v.businessName}`,
+          isVendorStaff: true,
+          tshirtSize: v.liabilityForm?.tShirtSize ?? '',
+          dietaryRestrictions: v.liabilityForm?.dietaryRestrictions ?? null,
+          porosAccessCode: v.porosAccessCode,
+        },
+        v.liabilityForm as FormRow | null
+      )
+      if (status === 'all' || m.formStatus === status) members.push(m)
+    }
+
+    // Safe Environment certificates for everyone listed, newest first
+    const memberIds = members.map(m => m.id)
+    const certificates = await prisma.safeEnvironmentCertificate.findMany({
+      where: {
+        OR: [
+          { staffRegistrationId: { in: memberIds } },
+          { vendorRegistrationId: { in: memberIds } },
+        ],
+      },
+      orderBy: { uploadedAt: 'desc' },
+    })
+    type CertRow = typeof certificates[number]
+    const membersWithCerts = members.map(m => ({
+      ...m,
+      certificates: certificates
+        .filter((c: CertRow) => (c.staffRegistrationId ?? c.vendorRegistrationId) === m.id)
+        .map((c: CertRow) => ({
+          id: c.id,
+          status: effectiveCertificateStatus(c),
+          programName: c.programName,
+          completionDate: c.completionDate?.toISOString() ?? null,
+          expirationDate: c.expirationDate?.toISOString() ?? null,
+          fileUrl: secureFileLink('safe-env-cert', c.id, c.fileUrl),
+          originalFilename: c.originalFilename,
+          uploadedAt: c.uploadedAt.toISOString(),
+        })),
+    }))
+
+    // Stats (always over everyone, ignoring status filter)
     const totalCount = staffRegs.length + fallbackForms.reduce(
       (n, f) => n + f.staffRegistrations.filter(sr => !staffRegIdSet.has(sr.id)).length,
       0
@@ -149,11 +229,22 @@ export async function GET(
       return f?.formStatus === 'approved'
     }).length + fallbackForms.filter(f => f.formStatus === 'approved' && f.staffRegistrations.some(sr => !staffRegIdSet.has(sr.id))).length
 
+    // Vendor contacts are counted on top of the staff numbers
+    const vendorForms = vendorRegs.map((v: typeof vendorRegs[number]) => v.liabilityForm)
+    const vendorSubmitted = vendorForms.filter(f => f?.completed).length
+    const vendorPending = vendorForms.filter(f => f?.completed && f.formStatus === 'pending').length
+    const vendorApproved = vendorForms.filter(f => f?.formStatus === 'approved').length
+
     console.log(`[Poros Liability Staff] eventId=${eventId} regs=${staffRegs.length} fallback=${fallbackForms.length} total=${totalCount} submitted=${submittedCount}`)
 
     return NextResponse.json({
-      members,
-      stats: { totalCount, submittedCount, pendingCount, approvedCount },
+      members: membersWithCerts,
+      stats: {
+        totalCount: totalCount + vendorRegs.length,
+        submittedCount: submittedCount + vendorSubmitted,
+        pendingCount: pendingCount + vendorPending,
+        approvedCount: approvedCount + vendorApproved,
+      },
     })
   } catch (err) {
     console.error('[Poros Liability Staff] error:', err)

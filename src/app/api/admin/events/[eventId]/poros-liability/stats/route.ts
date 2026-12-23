@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { verifyFormsViewAccess } from '@/lib/api-auth'
 import { liabilityFormNeedsApproval } from '@/lib/liability-form-approval'
+import { eventCertificateWhere } from '@/lib/safe-env-certificates'
 
 export async function GET(
   request: NextRequest,
@@ -68,26 +69,17 @@ export async function GET(
       },
     })
 
-    // Get safe environment certificates stats - group participants
-    const groupTotalCerts = await prisma.safeEnvironmentCertificate.count({
-      where: {
-        organizationId: effectiveOrgId!,
-        participant: { groupRegistration: { eventId } },
-      },
+    // Safe environment certificate stats - chaperones, staff and vendors
+    const certWhere = {
+      organizationId: effectiveOrgId!,
+      ...eventCertificateWhere(eventId),
+    }
+    const totalCerts = await prisma.safeEnvironmentCertificate.count({ where: certWhere })
+    const verifiedCerts = await prisma.safeEnvironmentCertificate.count({
+      where: { ...certWhere, status: 'verified' },
     })
-    const groupVerifiedCerts = await prisma.safeEnvironmentCertificate.count({
-      where: {
-        organizationId: effectiveOrgId!,
-        participant: { groupRegistration: { eventId } },
-        status: 'verified',
-      },
-    })
-    const groupPendingCerts = await prisma.safeEnvironmentCertificate.count({
-      where: {
-        organizationId: effectiveOrgId!,
-        participant: { groupRegistration: { eventId } },
-        status: 'pending',
-      },
+    const pendingCerts = await prisma.safeEnvironmentCertificate.count({
+      where: { ...certWhere, status: 'pending' },
     })
 
     // ── Letter of Good Standing stats ─────────────────────────────────────────
@@ -132,9 +124,9 @@ export async function GET(
       pendingForms,
       deniedForms,
       pendingParentForms,
-      totalCertificates: groupTotalCerts,
-      verifiedCertificates: groupVerifiedCerts,
-      pendingCertificates: groupPendingCerts,
+      totalCertificates: totalCerts,
+      verifiedCertificates: verifiedCerts,
+      pendingCertificates: pendingCerts,
       letterOfGoodStandingStats,
       breakdownByParticipantType,
     })

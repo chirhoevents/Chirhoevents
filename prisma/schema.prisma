@@ -913,7 +913,11 @@ model LiabilityForm {
 
 model SafeEnvironmentCertificate {
   id                  String   @id @default(uuid()) @db.Uuid
-  participantId       String   @map("participant_id") @db.Uuid
+  // Exactly one holder is set: a group participant, a staff registration, or
+  // a vendor registration (the vendor's contact person).
+  participantId       String?  @map("participant_id") @db.Uuid
+  staffRegistrationId String?  @map("staff_registration_id") @db.Uuid
+  vendorRegistrationId String? @map("vendor_registration_id") @db.Uuid
   liabilityFormId     String?  @map("liability_form_id") @db.Uuid
   organizationId      String   @map("organization_id") @db.Uuid
   fileUrl             String   @map("file_url") @db.Text
@@ -929,13 +933,17 @@ model SafeEnvironmentCertificate {
   verifiedByUserId    String?  @map("verified_by_user_id") @db.Uuid
 
   // Relations
-  participant      Participant @relation(fields: [participantId], references: [id])
+  participant      Participant? @relation(fields: [participantId], references: [id], onDelete: Restrict)
+  staffRegistration  StaffRegistration? @relation(fields: [staffRegistrationId], references: [id], onDelete: Cascade)
+  vendorRegistration VendorRegistration? @relation(fields: [vendorRegistrationId], references: [id], onDelete: Cascade)
   liabilityForm    LiabilityForm? @relation(fields: [liabilityFormId], references: [id])
   organization     Organization @relation(fields: [organizationId], references: [id])
   uploadedBy       User? @relation("UploadedCertificates", fields: [uploadedByUserId], references: [id])
   verifiedBy       User? @relation("VerifiedCertificates", fields: [verifiedByUserId], references: [id])
 
   @@index([participantId], name: "idx_cert_participant")
+  @@index([staffRegistrationId], name: "idx_cert_staff")
+  @@index([vendorRegistrationId], name: "idx_cert_vendor")
   @@index([organizationId], name: "idx_cert_org")
   @@index([status], name: "idx_cert_status")
   @@map("safe_environment_certificates")
@@ -2964,6 +2972,7 @@ model VendorRegistration {
   leads               VendorLead[]
   leadMessages        VendorLeadMessage[]
   liabilityForm       LiabilityForm? @relation("VendorLiabilityForm", fields: [liabilityFormId], references: [id], onDelete: SetNull)
+  safeEnvironmentCertificates SafeEnvironmentCertificate[]
 
   @@index([eventId], name: "idx_vendor_reg_event")
   @@index([organizationId], name: "idx_vendor_reg_org")
@@ -3097,6 +3106,7 @@ model StaffRegistration {
   vendorRegistration  VendorRegistration? @relation(fields: [vendorRegistrationId], references: [id], onDelete: SetNull)
   liabilityForm       LiabilityForm? @relation(fields: [liabilityFormId], references: [id], onDelete: SetNull)
   surveyRecipients    SurveyRecipient[]
+  safeEnvironmentCertificates SafeEnvironmentCertificate[]
 
   @@index([eventId], name: "idx_staff_reg_event")
   @@index([organizationId], name: "idx_staff_reg_org")

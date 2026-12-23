@@ -6,6 +6,7 @@ import { uploadSafeEnvCert } from '@/lib/r2/upload-safe-env-cert'
 import { resolveReplyTo } from '@/lib/email-reply-to'
 import { wrapEmail, emailInfoBox } from '@/lib/email-templates'
 import { secureFileLink } from '@/lib/r2/private-files'
+import { incrementOrgStorage } from '@/lib/storage/track-storage'
 
 const resend = new Resend(process.env.RESEND_API_KEY!)
 
@@ -64,14 +65,30 @@ export async function POST(
 
   const url = await uploadSafeEnvCert(buffer, file.name, 'staff', staff.id, effectiveOrgId)
 
-  await prisma.staffRegistration.update({
-    where: { id: staff.id },
-    data: {
-      safeEnvironmentCertUrl: url,
-      safeEnvironmentCertUploadedAt: new Date(),
-      safeEnvironmentCertUploadedById: user.id,
-    },
-  })
+  // The record keeps the latest file; the certificate row is what gets reviewed
+  await prisma.$transaction([
+    prisma.staffRegistration.update({
+      where: { id: staff.id },
+      data: {
+        safeEnvironmentCertUrl: url,
+        safeEnvironmentCertUploadedAt: new Date(),
+        safeEnvironmentCertUploadedById: user.id,
+      },
+    }),
+    prisma.safeEnvironmentCertificate.create({
+      data: {
+        staffRegistrationId: staff.id,
+        liabilityFormId: staff.liabilityFormId,
+        organizationId: effectiveOrgId,
+        fileUrl: url,
+        originalFilename: file.name,
+        fileSizeBytes: BigInt(file.size),
+        uploadedByUserId: user.id,
+        status: 'pending',
+      },
+    }),
+  ])
+  await incrementOrgStorage(effectiveOrgId, file.size)
 
   // Notify the staffer that the org uploaded their cert
   try {
