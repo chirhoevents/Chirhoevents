@@ -59,6 +59,8 @@ interface LiabilityFormWithRelations {
     status?: string
   }>
   // Present when the form was submitted with a staff Poros code
+  individualRegistration?: { safeEnvironmentCertUrl?: string | null } | null
+  vendorRegistrations?: Array<{ safeEnvironmentCertUrl?: string | null }>
   staffRegistrations?: Array<{
     role: string
     safeEnvironmentCertUrl?: string | null
@@ -406,6 +408,11 @@ export async function generateLiabilityFormPDF(
         renderSection('3. SAFE ENVIRONMENT CERTIFICATION')
         const certs = formData.safeEnvironmentCertificates
         const hasCert = certs && certs.length > 0
+        // Individual and vendor certs are a file on their record, without program/date metadata
+        const hasRecordCert = !!(
+          formData.individualRegistration?.safeEnvironmentCertUrl ||
+          formData.vendorRegistrations?.[0]?.safeEnvironmentCertUrl
+        )
         const bH = hasCert ? 26 * 4 + 12 : 26 * 2 + 12
         checkPage(bH + 4)
         doc.rect(M, y, W, bH).fillColor('#DBEAFE').fill()
@@ -426,6 +433,10 @@ export async function generateLiabilityFormPDF(
           y += 18
           doc.font('Helvetica-Bold').fontSize(9).fillColor('#333333').text('Expiration Date:', M + 8, y, { width: LW - 8, lineBreak: false })
           doc.font('Helvetica').fontSize(9).fillColor('#111111').text(ed, M + LW + 8, y)
+          y += 18
+        } else if (hasRecordCert) {
+          doc.font('Helvetica-Bold').fontSize(9).fillColor('#333333').text('Status:', M + 8, y, { width: LW - 8, lineBreak: false })
+          doc.font('Helvetica').fontSize(9).fillColor(GREEN).text('✓ Uploaded', M + LW + 8, y)
           y += 18
         } else {
           doc.font('Helvetica-Bold').fontSize(9).fillColor('#333333').text('Status:', M + 8, y, { width: LW - 8, lineBreak: false })

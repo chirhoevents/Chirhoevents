@@ -698,6 +698,16 @@ export async function loadArchiveSections(base: ArchiveBaseData): Promise<Archiv
       })
     }
   }
+  for (const i of base.individuals) {
+    if (i.safeEnvironmentCertUrl && !seenCertUrls.has(i.safeEnvironmentCertUrl)) {
+      seenCertUrls.add(i.safeEnvironmentCertUrl)
+      certRows.push({
+        name: fullName(i), role: 'Individual', group: '—',
+        program: '—', completed: '—', expires: '—', status: 'Uploaded', uploaded: date(i.safeEnvironmentCertUploadedAt),
+        verified: '—', filename: '', url: i.safeEnvironmentCertUrl,
+      })
+    }
+  }
   for (const v of base.vendors) {
     if (v.safeEnvironmentCertUrl && !seenCertUrls.has(v.safeEnvironmentCertUrl)) {
       seenCertUrls.add(v.safeEnvironmentCertUrl)

@@ -4,7 +4,7 @@
   "framework": "nextjs",
   "git": {
     "deploymentEnabled": {
-      "claude/project-thread-jvp1x3": false
+      "claude/project-thread-ilwm67": false
     }
   },
   "crons": [

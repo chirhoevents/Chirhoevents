@@ -133,6 +133,8 @@ export async function POST(
           event: true,
           organization: true,
           safeEnvironmentCertificates: true,
+          individualRegistration: { select: { safeEnvironmentCertUrl: true } },
+          vendorRegistrations: { select: { safeEnvironmentCertUrl: true } },
           staffRegistrations: {
             select: { role: true, safeEnvironmentCertUrl: true, safeEnvironmentCertUploadedAt: true },
           },

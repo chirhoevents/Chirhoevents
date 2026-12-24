@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { verifyFormsViewAccess } from '@/lib/api-auth'
+import { secureFileLink } from '@/lib/r2/private-files'
 
 export async function GET(
   request: NextRequest,
@@ -80,6 +81,7 @@ export async function GET(
         formId: form?.id || null,
         formType: form?.formType || null,
         pdfUrl: form?.pdfUrl || null,
+        safeEnvironmentCertUrl: secureFileLink('individual-cert', individual.id, individual.safeEnvironmentCertUrl),
         allergies: form?.allergies || null,
         medications: form?.medications || null,
         medicalConditions: form?.medicalConditions || null,

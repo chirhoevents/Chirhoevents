@@ -103,6 +103,8 @@ export async function POST(request: NextRequest) {
       user_agent: request.headers.get('user-agent') || 'unknown',
     }
 
+    const wantsCertUpload = !!safe_env_cert_file && !safe_env_cert_upload_later
+
     let liabilityForm
     let eventName: string
     let contactEmail: string
@@ -176,7 +178,7 @@ export async function POST(request: NextRequest) {
       // Staff certs live on the staff record (SafeEnvironmentCertificate rows
       // require a group participant) — the same place admins upload them.
       let staffCertUploaded = false
-      if (safe_env_cert_file && !safe_env_cert_upload_later) {
+      if (wantsCertUpload) {
         try {
           const base64Data = safe_env_cert_file.replace(/^data:[^;]+;base64,/, '')
           const fileBuffer = Buffer.from(base64Data, 'base64')
@@ -267,7 +269,12 @@ export async function POST(request: NextRequest) {
         console.error('[O18/Chaperone Submit] Failed to send staff confirmation email:', emailErr)
       }
 
-      return NextResponse.json({ success: true, form_id: liabilityForm.id, pdf_url: pdfUrl })
+      return NextResponse.json({
+        success: true,
+        form_id: liabilityForm.id,
+        pdf_url: pdfUrl,
+        certificate_upload_failed: wantsCertUpload && !staffCertUploaded,
+      })
     }
 
     // Check if this is a vendor Poros code (starts with "VNDPOR-")
@@ -336,7 +343,7 @@ export async function POST(request: NextRequest) {
 
       // Vendor certs live on the vendor record, like staff certs do on theirs.
       let vendorCertUploaded = false
-      if (safe_env_cert_file && !safe_env_cert_upload_later) {
+      if (wantsCertUpload) {
         try {
           const base64Data = safe_env_cert_file.replace(/^data:[^;]+;base64,/, '')
           const fileBuffer = Buffer.from(base64Data, 'base64')
@@ -427,7 +434,12 @@ export async function POST(request: NextRequest) {
         console.error('[O18/Chaperone Submit] Failed to send vendor confirmation email:', emailErr)
       }
 
-      return NextResponse.json({ success: true, form_id: liabilityForm.id, pdf_url: pdfUrl })
+      return NextResponse.json({
+        success: true,
+        form_id: liabilityForm.id,
+        pdf_url: pdfUrl,
+        certificate_upload_failed: wantsCertUpload && !vendorCertUploaded,
+      })
     }
 
     // Check if this is an individual registration code (starts with "IND-")
@@ -543,6 +555,38 @@ export async function POST(request: NextRequest) {
         })
       }
 
+      // Individuals have no Participant row, so the cert lives on their
+      // registration, like staff and vendor certs do on theirs.
+      let individualCertUploaded = false
+      if (wantsCertUpload) {
+        try {
+          const base64Data = safe_env_cert_file.replace(/^data:[^;]+;base64,/, '')
+          const fileBuffer = Buffer.from(base64Data, 'base64')
+
+          const certUrl = await uploadSafeEnvCert(
+            fileBuffer,
+            safe_env_cert_filename || 'certificate.pdf',
+            'individual',
+            individualRegistration.id,
+            individualRegistration.organizationId
+          )
+
+          await incrementOrgStorage(individualRegistration.organizationId, fileBuffer.length)
+
+          await prisma.individualRegistration.update({
+            where: { id: individualRegistration.id },
+            data: {
+              safeEnvironmentCertUrl: certUrl,
+              safeEnvironmentCertUploadedAt: new Date(),
+            },
+          })
+          individualCertUploaded = true
+        } catch (uploadError) {
+          console.error('[O18/Chaperone Submit] Failed to upload individual Safe Environment cert:', uploadError)
+        }
+      }
+      const individualCertOnFile = individualCertUploaded || !!individualRegistration.safeEnvironmentCertUrl
+
       // Generate PDF URL
       const pdfUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/api/liability/forms/${liabilityForm.id}/pdf`
 
@@ -584,7 +628,11 @@ export async function POST(request: NextRequest) {
                   </a>
                 </div>
 
-                ${participant_type === 'chaperone' && (!safe_env_cert_file || safe_env_cert_upload_later) ? `
+                ${individualCertUploaded ? `
+                <p style="color:#10B981;font-weight:bold;">Your Safe Environment certificate has been uploaded.</p>
+                ` : ''}
+
+                ${!individualCertOnFile && (participant_type === 'chaperone' || wantsCertUpload) ? `
                 <div style="background-color:#FEF3C7;border-left:4px solid #F59E0B;padding:16px;border-radius:6px;margin:20px 0;">
                   <p style="margin:0 0 8px 0;color:#92400E;font-weight:bold;">Safe Environment Certificate Still Needed</p>
                   <p style="margin:0;color:#78716C;font-size:14px;">
@@ -614,6 +662,7 @@ export async function POST(request: NextRequest) {
         success: true,
         form_id: liabilityForm.id,
         pdf_url: pdfUrl,
+        certificate_upload_failed: wantsCertUpload && !individualCertUploaded,
       })
     }
 
@@ -731,8 +780,9 @@ export async function POST(request: NextRequest) {
       console.error('Failed to generate QR code:', qrError)
     }
 
-    // Handle safe environment certificate if chaperone and uploaded
-    if (participant_type === 'chaperone' && safe_env_cert_file && !safe_env_cert_upload_later) {
+    // Save the safe environment certificate if one was attached
+    let groupCertUploaded = false
+    if (wantsCertUpload) {
       try {
         const base64Data = safe_env_cert_file.replace(/^data:[^;]+;base64,/, '')
         const fileBuffer = Buffer.from(base64Data, 'base64')
@@ -762,6 +812,7 @@ export async function POST(request: NextRequest) {
             status: 'pending',
           },
         })
+        groupCertUploaded = true
       } catch (uploadError) {
         console.error('Failed to upload certificate to R2:', uploadError)
       }
@@ -785,9 +836,9 @@ export async function POST(request: NextRequest) {
     })
 
     // Send confirmation email to participant
-    const certUploadedMessage = participant_type === 'chaperone' && safe_env_cert_file && !safe_env_cert_upload_later
+    const certUploadedMessage = groupCertUploaded
       ? '<p style="color: #10B981; font-weight: bold;">Your safe environment certificate has been uploaded and is pending verification.</p>'
-      : participant_type === 'chaperone' && safe_env_cert_upload_later
+      : wantsCertUpload || (participant_type === 'chaperone' && safe_env_cert_upload_later)
       ? '<p style="color: #F59E0B; font-weight: bold;">Please upload your safe environment certificate through the Group Leader Portal.</p>'
       : ''
 
@@ -899,6 +950,7 @@ export async function POST(request: NextRequest) {
       success: true,
       form_id: liabilityForm.id,
       pdf_url: pdfUrl,
+      certificate_upload_failed: wantsCertUpload && !groupCertUploaded,
     })
   } catch (error) {
     console.error('Youth O18/Chaperone submit error:', error)
