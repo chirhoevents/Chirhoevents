@@ -12,6 +12,7 @@
  */
 
 import { emailButton, emailInfoBox } from '@/lib/email-templates'
+import { certUploadUrl } from '@/lib/safe-env-cert-link'
 
 export interface VendorCodesGuideInput {
   baseUrl: string
@@ -137,7 +138,7 @@ export function vendorCodesGuideHtml(input: VendorCodesGuideInput): string {
     ${
       supportEmail
         ? `<p style="font-size: 13px; color: #666666; text-align: center; margin-top: 8px;">
-        Don&rsquo;t have your Safe Environment certificate handy? You can finish the form now and email a copy to
+        Don&rsquo;t have your Safe Environment certificate handy? You can finish the form now and <a href="${certUploadUrl(porosAccessCode!)}" style="color: #1E3A5F;">upload it later here</a>, or email a copy to
         <a href="mailto:${supportEmail}" style="color: #1E3A5F;">${supportEmail}</a>, and we&rsquo;ll add it to your record.
       </p>`
         : ''

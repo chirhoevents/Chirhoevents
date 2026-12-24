@@ -10,6 +10,7 @@ const RATE_LIMIT_RULES: Array<{ pattern: RegExp; configKey: keyof typeof RATE_LI
   { pattern: /^\/api\/admin\/virtual-terminal\//, configKey: 'payment' },
   { pattern: /^\/api\/invoices\//, configKey: 'payment' },
   { pattern: /^\/api\/events\//, configKey: 'publicLookup' },
+  { pattern: /^\/api\/poros\/safe-env-cert/, configKey: 'registration' },  // Code is the only key, so slow down guessing
   { pattern: /^\/api\/survey\//, configKey: 'publicLookup' },
   { pattern: /^\/api\/auth\//, configKey: 'auth' },
   { pattern: /^\/sign-in/, configKey: 'auth' },

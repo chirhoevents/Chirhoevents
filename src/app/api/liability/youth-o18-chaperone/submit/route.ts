@@ -11,6 +11,7 @@ import { sanitizeMedicalText } from '@/lib/medical-info'
 import { assertParticipantSlotAvailable, GroupCapacityFullError, GROUP_CAPACITY_FULL_MESSAGE } from '@/lib/group-participant-capacity'
 import { hasEventEnded, EVENT_ENDED_FORM_MESSAGE } from '@/lib/event-ended'
 import { parseCertificateDate } from '@/lib/safe-env-certificates'
+import { certUploadUrl } from '@/lib/safe-env-cert-link'
 
 const resend = new Resend(process.env.RESEND_API_KEY!)
 
@@ -254,7 +255,7 @@ export async function POST(request: NextRequest) {
                 <div style="background-color:#FEF3C7;border-left:4px solid #F59E0B;padding:16px;border-radius:6px;margin:20px 0;">
                   <p style="margin:0 0 8px 0;color:#92400E;font-weight:bold;">Safe Environment Certificate Still Needed</p>
                   <p style="margin:0;color:#78716C;font-size:14px;">
-                    Please email a copy of your Safe Environment certificate to
+                    Please <a href="${certUploadUrl(access_code)}" style="color:#1E3A5F;">upload your certificate</a>, or email a copy to
                     <a href="mailto:${resolveReplyTo(staffRegistration.event.settings, staffRegistration.event.organization)}" style="color:#1E3A5F;">${resolveReplyTo(staffRegistration.event.settings, staffRegistration.event.organization)}</a>
                     and the organization will upload it to your record.
                   </p>
@@ -419,7 +420,7 @@ export async function POST(request: NextRequest) {
                 <div style="background-color:#FEF3C7;border-left:4px solid #F59E0B;padding:16px;border-radius:6px;margin:20px 0;">
                   <p style="margin:0 0 8px 0;color:#92400E;font-weight:bold;">Safe Environment Certificate Still Needed</p>
                   <p style="margin:0;color:#78716C;font-size:14px;">
-                    Please email a copy of your Safe Environment certificate to
+                    Please <a href="${certUploadUrl(access_code)}" style="color:#1E3A5F;">upload your certificate</a>, or email a copy to
                     <a href="mailto:${resolveReplyTo(vendorRegistration.event.settings, vendorRegistration.event.organization)}" style="color:#1E3A5F;">${resolveReplyTo(vendorRegistration.event.settings, vendorRegistration.event.organization)}</a>
                     and the organization will upload it to your record.
                   </p>

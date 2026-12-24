@@ -118,7 +118,7 @@ async function main() {
         data: {
           eventId, organizationId: org.id, firstName: first, lastName: 'Tester', email: `${first}@example.com`,
           phone: '1', role: 'Volunteer', tshirtSize: 'M', pricePaid: 0,
-          porosAccessCode: `STF-${randomUUID().slice(0, 8)}`,
+          porosAccessCode: `STF-${randomUUID().slice(0, 8).toUpperCase()}`,
         },
       })
     const selfStaff = await staff('Sam')
@@ -198,6 +198,24 @@ async function main() {
 
     res = await route('secure-files/[kind]/[id]').GET(get(), ctx({ kind: 'safe-env-cert', id: by('Val').id }))
     check('an admin can open a vendor certificate', res.status === 302, res.status)
+
+    section('Later uploads go to review')
+    const laterForm = new FormData()
+    laterForm.set('code', emailedStaff.porosAccessCode!)
+    laterForm.set('file', new File(['%PDF-1.4 test'], 'later.pdf', { type: 'application/pdf' }))
+    const { NextRequest } = require('next/server')
+    res = await route('poros/safe-env-cert').POST(new NextRequest('http://localhost/c', { method: 'POST', body: laterForm }))
+    check('upload-later page accepts a staff file', res.status === 200, await res.clone().text())
+    check('and queues it for review', (await prisma.safeEnvironmentCertificate.count({ where: { staffRegistrationId: emailedStaff.id, status: 'pending' } })) === 1)
+
+    const clergyStaff = await staff('Cleo')
+    res = await route('liability/clergy/submit').POST(
+      jsonRequest('http://localhost/c', liabilityBody(clergyStaff.porosAccessCode!, 'Cleo', { clergy_title: 'deacon', diocese_of_incardination: 'D' }))
+    )
+    check('staff clergy form submits', res.status === 200, await res.clone().text())
+    check('and queues its certificate for review', (await prisma.safeEnvironmentCertificate.count({ where: { staffRegistrationId: clergyStaff.id, status: 'pending', programName: 'VIRTUS' } })) === 1)
+    await prisma.staffRegistration.delete({ where: { id: clergyStaff.id } })
+    await prisma.safeEnvironmentCertificate.deleteMany({ where: { staffRegistrationId: emailedStaff.id, originalFilename: 'later.pdf' } })
 
     section('Re-uploading and removing')
     await route(`${EVENT}/vendors/[vendorId]/safe-env-cert`).POST(fileRequest(), ctx({ eventId, vendorId: vendor.id }))
