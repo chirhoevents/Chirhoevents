@@ -82,10 +82,10 @@ ALTER TABLE "event_settings" ADD COLUMN IF NOT EXISTS "vendor_leads_share_phone"
 ALTER TABLE "event_settings" ADD COLUMN IF NOT EXISTS "vendor_leads_share_group" BOOLEAN NOT NULL DEFAULT false;
 COMMIT;
 
--- Staff/vendor certificate reminder (every event_settings query selects these)
+-- Individual chaperone Safe Environment certificate (every individual registration query selects these)
 BEGIN;
-ALTER TABLE "event_settings" ADD COLUMN IF NOT EXISTS "safe_env_reminder_days_before" INTEGER;
-ALTER TABLE "event_settings" ADD COLUMN IF NOT EXISTS "safe_env_reminder_sent_at" TIMESTAMPTZ(6);
+ALTER TABLE "individual_registrations" ADD COLUMN IF NOT EXISTS "safe_environment_cert_url" TEXT;
+ALTER TABLE "individual_registrations" ADD COLUMN IF NOT EXISTS "safe_environment_cert_uploaded_at" TIMESTAMPTZ(6);
 COMMIT;
 
 -- Drop the old poros_confession_times table if it exists (we use poros_confessions now)
@@ -168,6 +168,13 @@ BEGIN
   -- Individual meal package add-on (every individual registration query selects it)
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='individual_registrations' AND column_name='includes_meal_package') THEN
     RAISE EXCEPTION 'Schema drift after db push: individual_registrations.includes_meal_package is missing';
+  END IF;
+  -- Individual chaperone Safe Environment certificate
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='individual_registrations' AND column_name='safe_environment_cert_url') THEN
+    RAISE EXCEPTION 'Schema drift after db push: individual_registrations.safe_environment_cert_url is missing';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='individual_registrations' AND column_name='safe_environment_cert_uploaded_at') THEN
+    RAISE EXCEPTION 'Schema drift after db push: individual_registrations.safe_environment_cert_uploaded_at is missing';
   END IF;
   -- Pre-checkout acknowledgment checklist
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='event_settings' AND column_name='registration_acknowledgment_items') THEN

@@ -708,6 +708,10 @@ model IndividualRegistration {
   ticketQuantity            Int       @default(1) @map("ticket_quantity")
   ticketSelections          Json?     @map("ticket_selections") @db.JsonB
   luxDetails                Json?     @map("lux_details") @db.JsonB
+  // Safe Environment certificate for an individual chaperone. They have no
+  // Participant row, so (like staff and vendors) the file lives here.
+  safeEnvironmentCertUrl        String?   @map("safe_environment_cert_url") @db.Text
+  safeEnvironmentCertUploadedAt DateTime? @map("safe_environment_cert_uploaded_at") @db.Timestamptz(6)
 
   // Relations
   event         Event        @relation(fields: [eventId], references: [id])

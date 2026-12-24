@@ -178,7 +178,7 @@ export async function moveToPrivateBucket(publicFileUrl: string, deleteOriginal:
  * login-checked /api/secure-files route instead of the file itself, so the
  * real storage location never reaches the browser.
  */
-export type SecureFileKind = 'safe-env-cert' | 'letter' | 'participant-cert' | 'staff-cert' | 'vendor-cert'
+export type SecureFileKind = 'safe-env-cert' | 'letter' | 'participant-cert' | 'staff-cert' | 'vendor-cert' | 'individual-cert'
 
 export function secureFileLink(kind: SecureFileKind, id: string, stored: string | null | undefined): string | null {
   return stored ? `/api/secure-files/${kind}/${id}` : null
