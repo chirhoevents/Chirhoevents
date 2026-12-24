@@ -2,6 +2,11 @@
   "buildCommand": "npm run build",
   "outputDirectory": ".next",
   "framework": "nextjs",
+  "git": {
+    "deploymentEnabled": {
+      "claude/project-thread-ilwm67": false
+    }
+  },
   "crons": [
     {
       "path": "/api/queue/cleanup",

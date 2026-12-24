@@ -1,7 +1,7 @@
 /**
- * Upload a Safe Environment certificate for a staff or vendor registrant
- * that an org admin has received out-of-band (e.g. by email) and is
- * uploading on the registrant's behalf.
+ * Upload a Safe Environment certificate for a registrant with no Participant
+ * row: staff, vendors and individual registrants. Used by the liability form
+ * submit routes and by org admins uploading on someone's behalf.
  *
  * R2 path structure: /{orgId}/safe-env-certs/{registrationType}/{registrationId}/{timestamp}_{filename}
  *
@@ -14,7 +14,7 @@ import { contentTypeForFilename, uploadSensitiveFile } from '@/lib/r2/private-fi
 export async function uploadSafeEnvCert(
   fileBuffer: Buffer,
   filename: string,
-  registrationType: 'staff' | 'vendor',
+  registrationType: 'staff' | 'vendor' | 'individual',
   registrationId: string,
   orgId: string
 ): Promise<string> {

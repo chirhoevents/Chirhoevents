@@ -54,6 +54,11 @@ function successGreeting(title: string): string {
   }
 }
 
+// The file travels base64-encoded in the request body, which the host caps at about 4.5 MB
+const MAX_CERT_BYTES = 3 * 1024 * 1024
+const CERT_TOO_LARGE_MESSAGE =
+  'Your certificate file must be under 3 MB. Choose a smaller file, or select "I will submit it later".'
+
 export default function ClergyForm() {
   const params = useParams()
   const router = useRouter()
@@ -131,6 +136,8 @@ export default function ClergyForm() {
   const [error, setError] = useState<string | null>(null)
   const [submitted, setSubmitted] = useState(false)
   const [submittedFormId, setSubmittedFormId] = useState<string | null>(null)
+  const [certUploadFailed, setCertUploadFailed] = useState(false)
+  const isGroupCode = !/^(STF|VNDPOR|IND)-/.test(accessCode)
   const [eventName, setEventName] = useState<string | null>(null)
 
   const participantType = titleToParticipantType(basicData.clergyTitle)
@@ -195,6 +202,21 @@ export default function ClergyForm() {
       return
     }
 
+    const safeEnvSection = formConfig?.sections.find(s => s.sectionKey === 'safe_environment_cert')
+    const certOption = safeEnvSection?.enabled ? dynValues.safeEnvCertOption : ''
+    if (safeEnvSection?.enabled && !certOption) {
+      setError('Please select a safe environment certificate option')
+      return
+    }
+    if (certOption === 'upload_now' && !certFile) {
+      setError('Please upload your safe environment certificate')
+      return
+    }
+    if (certOption === 'upload_now' && certFile && certFile.size > MAX_CERT_BYTES) {
+      setError(CERT_TOO_LARGE_MESSAGE)
+      return
+    }
+
     const consent = getConsentVisibility(formConfig)
     const missingConsent =
       (consent.showMedicalRelease && !consentData.consentMedical) ||
@@ -226,6 +248,17 @@ export default function ClergyForm() {
     setLoading(true)
 
     try {
+      // Only send a file if the section is on and "upload now" is still chosen
+      let certificateFileData: string | null = null
+      if (certOption === 'upload_now' && certFile) {
+        certificateFileData = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(reader.result as string)
+          reader.onerror = reject
+          reader.readAsDataURL(certFile)
+        })
+      }
+
       // ── Submit main form ────────────────────────────────────────────────────
       const response = await fetch('/api/liability/clergy/submit', {
         method: 'POST',
@@ -260,6 +293,12 @@ export default function ClergyForm() {
           insurance_provider: dynValues.insuranceProvider,
           insurance_policy_number: dynValues.insurancePolicyNumber,
           insurance_group_number: dynValues.insuranceGroupNumber || null,
+          safe_env_cert_file: certificateFileData,
+          safe_env_cert_filename: certificateFileData ? certFile?.name : null,
+          safe_env_cert_program: dynValues.safeEnvCertProgram || null,
+          safe_env_cert_completion_date: dynValues.safeEnvCertCompletionDate || null,
+          safe_env_cert_expiration_date: dynValues.safeEnvCertExpirationDate || null,
+          safe_env_cert_upload_later: certOption === 'upload_later',
           signature_full_name: consentData.signatureFullName,
           signature_initials: consentData.signatureInitials,
           signature_date: consentData.signatureDate,
@@ -276,6 +315,7 @@ export default function ClergyForm() {
 
       const liabilityFormId: string | undefined = data.liabilityFormId
       if (data.form_id) setSubmittedFormId(data.form_id)
+      setCertUploadFailed(!!data.certificate_upload_failed)
 
       // ── Submit letter of good standing (if collected) ───────────────────────
       if (dynValues.logsMethod && (logsFile || dynValues.logsMethod === 'external_submission')) {
@@ -379,6 +419,14 @@ export default function ClergyForm() {
               <p className="text-base text-gold font-semibold mb-4">{eventName}</p>
             )}
             <p className="text-gray-700 mb-4">Your liability form has been submitted successfully.</p>
+            {certUploadFailed && (
+              <div role="alert" className="bg-red-50 border-l-4 border-red-500 p-4 mb-4 rounded text-left">
+                <p className="text-red-700">
+                  Your form was saved, but your Safe Environment certificate could not be uploaded.
+                  Please send a copy to the event organizer{isGroupCode ? ' or ask your group leader to upload it' : ''}.
+                </p>
+              </div>
+            )}
             {basicData.email && (
               <p className="text-gray-600 mb-6">
                 A confirmation has been sent to <strong>{basicData.email}</strong>.
