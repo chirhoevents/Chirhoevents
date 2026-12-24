@@ -136,6 +136,7 @@ export async function GET(request: NextRequest) {
         vendorCode: vendor.vendorCode,
         porosAccessCode: isOwner ? vendor.porosAccessCode : null,
         liabilityFormCompleted: !!vendor.liabilityFormId,
+        hasSafeEnvCert: isOwner ? !!vendor.safeEnvironmentCertUrl : false,
         createdAt: vendor.createdAt,
       },
       event: {

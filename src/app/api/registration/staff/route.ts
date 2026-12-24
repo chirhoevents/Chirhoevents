@@ -9,6 +9,7 @@ import { wrapEmail, emailInfoBox } from '@/lib/email-templates'
 import { resolveReplyTo } from '@/lib/email-reply-to'
 import { calculatePlatformFeeCents } from '@/lib/stripe-fees'
 import { CARD_PAYMENT_DISABLED_ERROR } from '@/lib/event-card-payment-disabled'
+import { certUploadUrl } from '@/lib/safe-env-cert-link'
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
   apiVersion: '2024-06-20',
@@ -324,7 +325,7 @@ export async function POST(request: NextRequest) {
           </tr>
         </table>
         <p style="font-size: 13px; color: #666; text-align: center; margin-top: -8px;">
-          You can upload your Safe Environment certificate on the form. Don't have it handy? Email a copy to
+          You can upload your Safe Environment certificate on the form. Don't have it handy? You can <a href="${certUploadUrl(porosAccessCode)}" style="color:#1E3A5F;">upload it later here</a>, or email a copy to
           <a href="mailto:${resolveReplyTo(event.settings, event.organization)}" style="color: #1E3A5F;">${resolveReplyTo(event.settings, event.organization)}</a>
           and we'll upload it for you.
         </p>

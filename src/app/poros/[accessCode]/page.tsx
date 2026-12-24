@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import Image from 'next/image'
 import Link from 'next/link'
+import { certUploadPath } from '@/lib/safe-env-cert-link'
 
 interface GroupData {
   registrationType: 'group'
@@ -250,6 +251,14 @@ export default function PorosRoleSelection() {
                 : 'Invalid Access Code'}
           </h2>
           <p className="text-gray-600 mb-6">{error}</p>
+          {error?.includes('already been completed') && /^(STF|VNDPOR)-/i.test(accessCode) && (
+            <Link
+              href={certUploadPath(accessCode)}
+              className="block mb-3 border-2 border-navy text-navy px-6 py-3 rounded-lg font-semibold hover:bg-navy/5"
+            >
+              Upload or replace your Safe Environment certificate
+            </Link>
+          )}
           <button
             onClick={() => router.push('/poros')}
             className="bg-navy text-white px-6 py-3 rounded-lg font-semibold hover:bg-navy/90 transition-colors"

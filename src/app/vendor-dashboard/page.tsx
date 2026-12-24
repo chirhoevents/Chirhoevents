@@ -3,6 +3,7 @@
 import { useEffect, useState, Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
+import { certUploadPath } from '@/lib/safe-env-cert-link'
 import Image from 'next/image'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -50,6 +51,7 @@ interface VendorData {
   vendorCode: string
   porosAccessCode: string | null
   liabilityFormCompleted: boolean
+  hasSafeEnvCert: boolean
   createdAt: string
 }
 
@@ -547,11 +549,23 @@ function VendorPortalContent() {
                       </Button>
                     </Link>
                     <p className="text-xs text-[#6B7280] mt-3">
-                      Don&apos;t have your Safe Environment certificate handy? You can finish the form now and email
-                      a copy to {event.organizerEmail}.
+                      Don&apos;t have your Safe Environment certificate handy? You can finish the form now and upload
+                      it here later.
                     </p>
                   </>
                 )}
+                <div className="mt-4 border-t border-[#E5E7EB] pt-4">
+                  <p className="text-sm text-[#6B7280] mb-2">
+                    {vendor.hasSafeEnvCert
+                      ? 'Your Safe Environment certificate is on file.'
+                      : 'We don\u2019t have your Safe Environment certificate yet.'}
+                  </p>
+                  <Link href={certUploadPath(vendor.porosAccessCode)} className="block">
+                    <Button variant="outline" className="w-full">
+                      {vendor.hasSafeEnvCert ? 'Replace Certificate' : 'Upload Certificate'}
+                    </Button>
+                  </Link>
+                </div>
               </Card>
             )}
 

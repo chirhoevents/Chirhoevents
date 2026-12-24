@@ -454,6 +454,11 @@ model EventSettings {
   // (10 means 10:1). Varies by diocese, so it's set per event. Report-only.
   chaperoneRatio                  Int      @default(10) @map("chaperone_ratio")
 
+  // Automatic "upload your Safe Environment certificate" email to staff and
+  // vendor contacts, this many days before the event. Null = off.
+  safeEnvReminderDaysBefore       Int?     @map("safe_env_reminder_days_before")
+  safeEnvReminderSentAt           DateTime? @map("safe_env_reminder_sent_at") @db.Timestamptz(6)
+
   createdAt                       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 

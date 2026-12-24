@@ -16,6 +16,7 @@ import { abandonUnpaidCheckout } from '@/lib/abandoned-checkout'
 import { recordVendorPayment } from '@/lib/vendor-payments'
 import { markPizzaOrderPaidFromStripe } from '@/lib/pizza'
 import { sendPizzaEmail } from '@/lib/pizza-email'
+import { certUploadUrl } from '@/lib/safe-env-cert-link'
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
   apiVersion: '2024-06-20',
@@ -736,7 +737,7 @@ export async function POST(request: NextRequest) {
                 </tr>
               </table>
               <p style="font-size:13px;color:#666;text-align:center;">
-                You can upload your Safe Environment certificate on the form. Don't have it handy? Email a copy to
+                You can upload your Safe Environment certificate on the form. Don't have it handy? You can <a href="${certUploadUrl(staffReg.porosAccessCode!)}" style="color:#1E3A5F;">upload it later here</a>, or email a copy to
                 <a href="mailto:${resolveReplyTo(staffReg.event.settings, staffReg.event.organization)}" style="color:#1E3A5F;">${resolveReplyTo(staffReg.event.settings, staffReg.event.organization)}</a>
                 and we'll upload it for you.
               </p>
