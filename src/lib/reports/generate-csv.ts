@@ -565,6 +565,16 @@ export function generateCertificatesCSV(reportData: any): string {
     Value: reportData.missing,
   })
 
+  // Expired or rejected, with nothing current on file
+  if (reportData.needsNewList) {
+    reportData.needsNewList.forEach((person: any) => {
+      rows.push({
+        Metric: `${person.reason} Certificate`,
+        Value: `${person.name} (${person.group})`,
+      })
+    })
+  }
+
   // Missing list
   if (reportData.missingList) {
     reportData.missingList.forEach((person: any) => {

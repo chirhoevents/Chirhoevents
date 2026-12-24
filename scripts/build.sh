@@ -94,6 +94,15 @@ ALTER TABLE "event_settings" ADD COLUMN IF NOT EXISTS "safe_env_reminder_days_be
 ALTER TABLE "event_settings" ADD COLUMN IF NOT EXISTS "safe_env_reminder_sent_at" TIMESTAMPTZ(6);
 COMMIT;
 
+-- Staff and vendor certificate review (every certificate query selects these).
+-- The backfill of files already on record is not run here; see
+-- prisma/migrations/add_staff_vendor_certificate_review.sql
+BEGIN;
+ALTER TABLE "safe_environment_certificates" ADD COLUMN IF NOT EXISTS "staff_registration_id" UUID;
+ALTER TABLE "safe_environment_certificates" ADD COLUMN IF NOT EXISTS "vendor_registration_id" UUID;
+ALTER TABLE "safe_environment_certificates" ALTER COLUMN "participant_id" DROP NOT NULL;
+COMMIT;
+
 -- Drop the old poros_confession_times table if it exists (we use poros_confessions now)
 BEGIN;
 DROP TABLE IF EXISTS "poros_confession_times" CASCADE;
@@ -181,6 +190,13 @@ BEGIN
   END IF;
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='individual_registrations' AND column_name='safe_environment_cert_uploaded_at') THEN
     RAISE EXCEPTION 'Schema drift after db push: individual_registrations.safe_environment_cert_uploaded_at is missing';
+  END IF;
+  -- Staff and vendor certificate review
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='safe_environment_certificates' AND column_name='staff_registration_id') THEN
+    RAISE EXCEPTION 'Schema drift after db push: safe_environment_certificates.staff_registration_id is missing';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='safe_environment_certificates' AND column_name='vendor_registration_id') THEN
+    RAISE EXCEPTION 'Schema drift after db push: safe_environment_certificates.vendor_registration_id is missing';
   END IF;
   -- Pre-checkout acknowledgment checklist
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='event_settings' AND column_name='registration_acknowledgment_items') THEN

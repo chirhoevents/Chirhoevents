@@ -11,6 +11,7 @@ import { incrementOrgStorage } from '@/lib/storage/track-storage'
 import { resolveReplyTo } from '@/lib/email-reply-to'
 import { sanitizeMedicalText } from '@/lib/medical-info'
 import { getClergyGender } from '@/lib/clergy-roles'
+import { parseCertificateDate } from '@/lib/safe-env-certificates'
 import { assertParticipantSlotAvailable, GroupCapacityFullError, GROUP_CAPACITY_FULL_MESSAGE } from '@/lib/group-participant-capacity'
 import { hasEventEnded, EVENT_ENDED_FORM_MESSAGE } from '@/lib/event-ended'
 
@@ -191,13 +192,29 @@ export async function POST(request: NextRequest) {
 
           await incrementOrgStorage(staffRegistration.organizationId, fileBuffer.length)
 
-          await prisma.staffRegistration.update({
-            where: { id: staffRegistration.id },
-            data: {
-              safeEnvironmentCertUrl: certUrl,
-              safeEnvironmentCertUploadedAt: new Date(),
-            },
-          })
+          await prisma.$transaction([
+            prisma.staffRegistration.update({
+              where: { id: staffRegistration.id },
+              data: {
+                safeEnvironmentCertUrl: certUrl,
+                safeEnvironmentCertUploadedAt: new Date(),
+              },
+            }),
+            prisma.safeEnvironmentCertificate.create({
+              data: {
+                staffRegistrationId: staffRegistration.id,
+                liabilityFormId: staffLiabilityForm.id,
+                organizationId: staffRegistration.organizationId,
+                fileUrl: certUrl,
+                originalFilename: safe_env_cert_filename,
+                fileSizeBytes: BigInt(fileBuffer.length),
+                programName: safe_env_cert_program,
+                completionDate: parseCertificateDate(safe_env_cert_completion_date),
+                expirationDate: parseCertificateDate(safe_env_cert_expiration_date),
+                status: 'pending',
+              },
+            }),
+          ])
           staffCertUploaded = true
         } catch (uploadError) {
           console.error('[Clergy Submit] Failed to upload staff Safe Environment cert:', uploadError)

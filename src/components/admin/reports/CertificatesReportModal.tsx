@@ -130,6 +130,25 @@ export default function CertificatesReportModal({ isOpen, onClose, eventId, even
               </div>
             )}
 
+            {data.needsNewList && data.needsNewList.length > 0 && (
+              <div>
+                <h3 className="font-semibold text-[#1E3A5F] mb-3">EXPIRED OR REJECTED ({data.needsNewList.length})</h3>
+                <div className="space-y-2">
+                  {data.needsNewList.map((person: any, idx: number) => (
+                    <div key={idx} className="p-3 bg-red-50 border border-red-200 rounded">
+                      <div className="flex justify-between items-center">
+                        <div>
+                          <p className="font-medium">{person.name}</p>
+                          <p className="text-sm text-[#6B7280]">{person.group}</p>
+                        </div>
+                        <span className="text-sm text-red-700">{person.reason}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {data.missingList && data.missingList.length > 0 && (
               <div>
                 <h3 className="font-semibold text-[#1E3A5F] mb-3">MISSING CERTIFICATES ({data.missingList.length}) ⚠️</h3>

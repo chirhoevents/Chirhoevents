@@ -17,6 +17,7 @@ export interface CertOwner {
   type: 'staff' | 'vendor'
   id: string
   organizationId: string
+  liabilityFormId: string | null
   name: string
   eventName: string
   hasCertificate: boolean
@@ -49,6 +50,7 @@ export async function findCertOwner(rawCode: string): Promise<CertLookup> {
         type: 'staff',
         id: staff.id,
         organizationId: staff.organizationId,
+        liabilityFormId: staff.liabilityFormId,
         name: `${staff.firstName} ${staff.lastName}`,
         eventName: staff.event.name,
         hasCertificate: !!staff.safeEnvironmentCertUrl,
@@ -73,6 +75,7 @@ export async function findCertOwner(rawCode: string): Promise<CertLookup> {
         type: 'vendor',
         id: vendor.id,
         organizationId: vendor.organizationId,
+        liabilityFormId: vendor.liabilityFormId,
         name: `${vendor.contactFirstName} ${vendor.contactLastName}`,
         eventName: vendor.event.name,
         hasCertificate: !!vendor.safeEnvironmentCertUrl,
@@ -94,17 +97,34 @@ export function sniffCertExtension(buf: Buffer): 'pdf' | 'jpg' | 'png' | 'gif' |
   return null
 }
 
-export async function saveCertificateUrl(owner: CertOwner, url: string): Promise<Date> {
+/** Stores the latest file on the record and queues it for review. */
+export async function saveCertificateUrl(
+  owner: CertOwner,
+  url: string,
+  file: { name: string; size: number }
+): Promise<Date> {
   const uploadedAt = new Date()
   const data = {
     safeEnvironmentCertUrl: url,
     safeEnvironmentCertUploadedAt: uploadedAt,
     safeEnvironmentCertUploadedById: null, // uploaded by the person, not an admin
   }
-  if (owner.type === 'staff') {
-    await prisma.staffRegistration.update({ where: { id: owner.id }, data })
-  } else {
-    await prisma.vendorRegistration.update({ where: { id: owner.id }, data })
-  }
+  await prisma.$transaction([
+    owner.type === 'staff'
+      ? prisma.staffRegistration.update({ where: { id: owner.id }, data })
+      : prisma.vendorRegistration.update({ where: { id: owner.id }, data }),
+    prisma.safeEnvironmentCertificate.create({
+      data: {
+        ...(owner.type === 'staff' ? { staffRegistrationId: owner.id } : { vendorRegistrationId: owner.id }),
+        liabilityFormId: owner.liabilityFormId,
+        organizationId: owner.organizationId,
+        fileUrl: url,
+        originalFilename: file.name.slice(0, 255),
+        fileSizeBytes: BigInt(file.size),
+        uploadedAt,
+        status: 'pending',
+      },
+    }),
+  ])
   return uploadedAt
 }

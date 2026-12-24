@@ -29,6 +29,7 @@ interface SafeEnvironmentTabProps {
 
 interface Certificate {
   id: string
+  holderType: 'participant' | 'staff' | 'vendor'
   certificateHolderName: string
   participantName: string
   groupName: string
@@ -189,6 +190,14 @@ function CertificateCard({
   async function handleVerify() {
     const notes = prompt(`Add verification notes for ${certificate.certificateHolderName || certificate.participantName}:`)
 
+    // Staff and vendor uploads by an admin carry no dates, so ask here
+    let expirationDate: string | null = null
+    if (certificate.holderType !== 'participant' && !certificate.expirationDate) {
+      const input = prompt('Expiration date (YYYY-MM-DD), or leave blank if it has none:', '')
+      if (input === null) return
+      expirationDate = input.trim() || null
+    }
+
     setProcessing(true)
     try {
       const token = await getToken()
@@ -200,7 +209,7 @@ function CertificateCard({
             'Content-Type': 'application/json',
             ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
           },
-          body: JSON.stringify({ notes })
+          body: JSON.stringify({ notes, expirationDate })
         }
       )
 
@@ -239,7 +248,7 @@ function CertificateCard({
       )
 
       if (response.ok) {
-        alert('Certificate rejected. Group leader will be notified.')
+        alert('Certificate rejected.')
         onUpdate()
       } else {
         const error = await response.json()

@@ -10,6 +10,7 @@ import { resolveReplyTo } from '@/lib/email-reply-to'
 import { sanitizeMedicalText } from '@/lib/medical-info'
 import { assertParticipantSlotAvailable, GroupCapacityFullError, GROUP_CAPACITY_FULL_MESSAGE } from '@/lib/group-participant-capacity'
 import { hasEventEnded, EVENT_ENDED_FORM_MESSAGE } from '@/lib/event-ended'
+import { parseCertificateDate } from '@/lib/safe-env-certificates'
 import { certUploadUrl } from '@/lib/safe-env-cert-link'
 
 const resend = new Resend(process.env.RESEND_API_KEY!)
@@ -193,13 +194,29 @@ export async function POST(request: NextRequest) {
 
           await incrementOrgStorage(staffRegistration.organizationId, fileBuffer.length)
 
-          await prisma.staffRegistration.update({
-            where: { id: staffRegistration.id },
-            data: {
-              safeEnvironmentCertUrl: certUrl,
-              safeEnvironmentCertUploadedAt: new Date(),
-            },
-          })
+          await prisma.$transaction([
+            prisma.staffRegistration.update({
+              where: { id: staffRegistration.id },
+              data: {
+                safeEnvironmentCertUrl: certUrl,
+                safeEnvironmentCertUploadedAt: new Date(),
+              },
+            }),
+            prisma.safeEnvironmentCertificate.create({
+              data: {
+                staffRegistrationId: staffRegistration.id,
+                liabilityFormId: liabilityForm.id,
+                organizationId: staffRegistration.organizationId,
+                fileUrl: certUrl,
+                originalFilename: safe_env_cert_filename,
+                fileSizeBytes: BigInt(fileBuffer.length),
+                programName: safe_env_cert_program,
+                completionDate: parseCertificateDate(safe_env_cert_completion_date),
+                expirationDate: parseCertificateDate(safe_env_cert_expiration_date),
+                status: 'pending',
+              },
+            }),
+          ])
           staffCertUploaded = true
         } catch (uploadError) {
           console.error('[O18/Chaperone Submit] Failed to upload staff Safe Environment cert:', uploadError)
@@ -342,13 +359,29 @@ export async function POST(request: NextRequest) {
 
           await incrementOrgStorage(vendorRegistration.organizationId, fileBuffer.length)
 
-          await prisma.vendorRegistration.update({
-            where: { id: vendorRegistration.id },
-            data: {
-              safeEnvironmentCertUrl: certUrl,
-              safeEnvironmentCertUploadedAt: new Date(),
-            },
-          })
+          await prisma.$transaction([
+            prisma.vendorRegistration.update({
+              where: { id: vendorRegistration.id },
+              data: {
+                safeEnvironmentCertUrl: certUrl,
+                safeEnvironmentCertUploadedAt: new Date(),
+              },
+            }),
+            prisma.safeEnvironmentCertificate.create({
+              data: {
+                vendorRegistrationId: vendorRegistration.id,
+                liabilityFormId: liabilityForm.id,
+                organizationId: vendorRegistration.organizationId,
+                fileUrl: certUrl,
+                originalFilename: safe_env_cert_filename,
+                fileSizeBytes: BigInt(fileBuffer.length),
+                programName: safe_env_cert_program,
+                completionDate: parseCertificateDate(safe_env_cert_completion_date),
+                expirationDate: parseCertificateDate(safe_env_cert_expiration_date),
+                status: 'pending',
+              },
+            }),
+          ])
           vendorCertUploaded = true
         } catch (uploadError) {
           console.error('[O18/Chaperone Submit] Failed to upload vendor Safe Environment cert:', uploadError)

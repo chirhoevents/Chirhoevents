@@ -61,7 +61,7 @@ export async function POST(request: NextRequest) {
     const baseName = file.name.replace(/\.[^.]*$/, '').slice(0, 80) || 'certificate'
     const url = await uploadSafeEnvCert(buffer, `${baseName}.${extension}`, owner.type, owner.id, owner.organizationId)
     await incrementOrgStorage(owner.organizationId, buffer.length)
-    const uploadedAt = await saveCertificateUrl(owner, url)
+    const uploadedAt = await saveCertificateUrl(owner, url, { name: file.name, size: buffer.length })
 
     return NextResponse.json(summary({ ...owner, hasCertificate: true, uploadedAt }))
   } catch (error) {

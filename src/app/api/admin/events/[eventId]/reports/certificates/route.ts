@@ -2,28 +2,27 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { verifyReportAccess } from '@/lib/api-auth'
 import { format } from 'date-fns'
+import {
+  effectiveCertificateStatus,
+  holderCertificateStatus,
+} from '@/lib/safe-env-certificates'
 
-// Type for certificate data
 interface CertificateData {
   id: string
-  verifiedAt: Date | null
   status: string
   programName: string | null
+  expirationDate: Date | null
   uploadedAt: Date | null
-  participantId: string
-  participant: {
-    firstName: string | null
-    lastName: string | null
-    groupRegistration: { groupName: string | null; parishName: string | null } | null
-  } | null
+  participantId: string | null
+  staffRegistrationId: string | null
+  vendorRegistrationId: string | null
 }
 
-// Type for chaperone data
-interface ChaperoneData {
-  id: string
-  firstName: string | null
-  lastName: string | null
-  groupRegistration: { groupName: string | null; parishName: string | null } | null
+/** Someone who has to have a certificate on file. */
+interface Holder {
+  key: string
+  name: string
+  group: string
 }
 
 export async function GET(
@@ -34,7 +33,7 @@ export async function GET(
     const { eventId } = await params
 
     // Verify report access (requires reports.view permission)
-    const { error, user, event, effectiveOrgId } = await verifyReportAccess(
+    const { error } = await verifyReportAccess(
       request,
       eventId,
       '[Certificates Report]'
@@ -42,41 +41,93 @@ export async function GET(
     if (error) return error
 
     const isPreview = request.nextUrl.searchParams.get('preview') === 'true'
-    const eventFilter = eventId === 'all' ? {} : { eventId }
 
-    // Get chaperones
-    const chaperones = await prisma.participant.findMany({
-      where: {
-        participantType: 'chaperone',
-        groupRegistration: eventFilter,
-      },
-      include: {
-        groupRegistration: { select: { groupName: true, parishName: true } },
-      },
-    }) as ChaperoneData[]
-
-    // Get certificates
-    const certificates = await prisma.safeEnvironmentCertificate.findMany({
-      where: {
-        participant: {
-          participantType: 'chaperone',
-          groupRegistration: eventFilter,
+    // Required: every chaperone, every staff registration, and the contact
+    // person of each approved vendor who was asked for a liability form
+    const [chaperones, staff, vendors, certificates] = await Promise.all([
+      prisma.participant.findMany({
+        where: { participantType: 'chaperone', groupRegistration: { eventId } },
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          groupRegistration: { select: { groupName: true, parishName: true } },
         },
-      },
-      include: {
-        participant: {
-          select: {
-            firstName: true,
-            lastName: true,
-            groupRegistration: { select: { groupName: true, parishName: true } },
-          },
+      }),
+      prisma.staffRegistration.findMany({
+        where: { eventId },
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          isVendorStaff: true,
+          vendorRegistration: { select: { businessName: true } },
         },
-      },
-    }) as CertificateData[]
+      }),
+      prisma.vendorRegistration.findMany({
+        where: {
+          eventId,
+          OR: [
+            { status: 'approved', porosAccessCode: { not: null } },
+            { safeEnvironmentCertificates: { some: {} } },
+          ],
+        },
+        select: { id: true, contactFirstName: true, contactLastName: true, businessName: true },
+      }),
+      prisma.safeEnvironmentCertificate.findMany({
+        where: {
+          OR: [
+            { participant: { participantType: 'chaperone', groupRegistration: { eventId } } },
+            { staffRegistration: { eventId } },
+            { vendorRegistration: { eventId } },
+          ],
+        },
+        orderBy: { uploadedAt: 'desc' },
+      }),
+    ])
 
-    const required = chaperones.length
-    const uploaded = certificates.length
-    const verified = certificates.filter((c: CertificateData) => c.verifiedAt !== null).length
+    type ChaperoneRow = typeof chaperones[number]
+    type StaffRow = typeof staff[number]
+    type VendorRow = typeof vendors[number]
+
+    const holders: Holder[] = [
+      ...chaperones.map((c: ChaperoneRow) => ({
+        key: c.id,
+        name: `${c.firstName} ${c.lastName}`,
+        group: c.groupRegistration?.groupName || c.groupRegistration?.parishName || 'Unknown',
+      })),
+      ...staff.map((s: StaffRow) => ({
+        key: s.id,
+        name: `${s.firstName} ${s.lastName}`,
+        group: s.isVendorStaff
+          ? `Vendor Staff${s.vendorRegistration ? ` - ${s.vendorRegistration.businessName}` : ''}`
+          : 'Staff',
+      })),
+      ...vendors.map((v: VendorRow) => ({
+        key: v.id,
+        name: `${v.contactFirstName} ${v.contactLastName}`,
+        group: `Vendor - ${v.businessName}`,
+      })),
+    ]
+
+    // Newest first, so certsByHolder.get(key)[0] is the latest upload
+    const certsByHolder = new Map<string, CertificateData[]>()
+    for (const cert of certificates as CertificateData[]) {
+      const key = cert.participantId || cert.staffRegistrationId || cert.vendorRegistrationId
+      if (!key) continue
+      certsByHolder.set(key, [...(certsByHolder.get(key) || []), cert])
+    }
+
+    // Counts are per person, so a re-upload doesn't count twice
+    const now = new Date()
+    const withStatus = holders.map((holder) => {
+      const certs = certsByHolder.get(holder.key) || []
+      return { ...holder, certs, status: holderCertificateStatus(certs, now) }
+    })
+
+    const required = withStatus.length
+    const uploaded = withStatus.filter((h) => h.certs.length > 0).length
+    const verified = withStatus.filter((h) => h.status === 'verified').length
     const missing = required - uploaded
     const uploadRate = required > 0 ? Math.round((uploaded / required) * 100) : 0
     const verifyRate = required > 0 ? Math.round((verified / required) * 100) : 0
@@ -87,28 +138,36 @@ export async function GET(
 
     // Programs
     const programs: Record<string, number> = {}
-    for (const cert of certificates) {
-      const program = cert.programName || 'Unknown'
+    for (const h of withStatus) {
+      if (h.certs.length === 0) continue
+      const program = h.certs[0].programName || 'Unknown'
       programs[program] = (programs[program] || 0) + 1
     }
 
     // Pending verification
-    const pending = certificates
-      .filter((c: CertificateData) => c.status === 'pending')
-      .map((c: CertificateData) => ({
-        name: `${c.participant?.firstName} ${c.participant?.lastName}`,
-        uploadedDate: c.uploadedAt ? format(new Date(c.uploadedAt), 'M/d') : 'Unknown',
+    const pending = withStatus
+      .filter((h) => h.status === 'pending')
+      .map((h) => {
+        const cert = h.certs.find((c) => effectiveCertificateStatus(c, now) === 'pending')
+        return {
+          name: h.name,
+          group: h.group,
+          uploadedDate: cert?.uploadedAt ? format(new Date(cert.uploadedAt), 'M/d') : 'Unknown',
+        }
+      })
+
+    // Uploaded something, but nothing on file is still good
+    const needsNewList = withStatus
+      .filter((h) => h.status === 'expired' || h.status === 'rejected')
+      .map((h) => ({
+        name: h.name,
+        group: h.group,
+        reason: h.status === 'expired' ? 'Expired' : 'Rejected',
       }))
 
-    // Missing certs - chaperones with no certificate
-    const chaperoneIds = chaperones.map((c: ChaperoneData) => c.id)
-    const certParticipantIds = certificates.map((c: CertificateData) => c.participantId)
-    const missingChaperones = chaperones.filter((c: ChaperoneData) => !certParticipantIds.includes(c.id))
-
-    const missingList = missingChaperones.map((c: ChaperoneData) => ({
-      name: `${c.firstName} ${c.lastName}`,
-      group: c.groupRegistration?.groupName || c.groupRegistration?.parishName || 'Unknown',
-    }))
+    const missingList = withStatus
+      .filter((h) => h.certs.length === 0)
+      .map((h) => ({ name: h.name, group: h.group }))
 
     return NextResponse.json({
       required,
@@ -119,6 +178,7 @@ export async function GET(
       verifyRate,
       programs,
       pending,
+      needsNewList,
       missingList,
     })
   } catch (error) {

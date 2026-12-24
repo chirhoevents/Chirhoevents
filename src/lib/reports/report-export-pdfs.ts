@@ -149,6 +149,16 @@ export function generateCertificatesReportPDF(data: any, eventName: string): Pro
         emptyText: 'No certificates are waiting for verification.',
       },
       {
+        title: 'Expired or Rejected',
+        columns: [
+          { label: 'Name', weight: 2 },
+          { label: 'Group', weight: 3 },
+          { label: 'Reason', weight: 1 },
+        ],
+        rows: (data?.needsNewList || []).map((p: any) => [txt(p.name), txt(p.group), txt(p.reason)]),
+        emptyText: 'No certificates need to be replaced.',
+      },
+      {
         title: 'Missing Certificates',
         columns: [
           { label: 'Name', weight: 2 },

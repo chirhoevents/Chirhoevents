@@ -13,6 +13,7 @@
  * an empty section instead of failing the whole report.
  */
 
+import { certificateHolder, certificateHolderInclude } from '@/lib/safe-env-certificates'
 import { prisma } from '@/lib/prisma'
 import type { GenericReportSection } from '@/lib/reports/generate-master-report-pdf'
 import { isStoredFileUrl, type ArchiveAttachment } from '@/lib/reports/master-report-attachments'
@@ -292,9 +293,13 @@ export async function loadArchiveSections(base: ArchiveBaseData): Promise<Archiv
         OR: [
           { liabilityForm: { eventId } },
           { participant: { groupRegistration: { eventId } } },
+          { staffRegistration: { eventId } },
+          { vendorRegistration: { eventId } },
         ],
       },
       include: {
+        staffRegistration: certificateHolderInclude.staffRegistration,
+        vendorRegistration: certificateHolderInclude.vendorRegistration,
         participant: {
           select: {
             firstName: true, lastName: true, participantType: true,
@@ -652,12 +657,16 @@ export async function loadArchiveSections(base: ArchiveBaseData): Promise<Archiv
   const certRows: CertRow[] = []
   const seenCertUrls = new Set<string>()
   for (const c of certificates) {
-    const name = fullName(c.participant) || `${c.liabilityForm?.participantFirstName || ''} ${c.liabilityForm?.participantLastName || ''}`.trim() || 'Unknown'
+    // Staff and vendor rows take their name and group from the registration
+    const holder = c.staffRegistration || c.vendorRegistration ? certificateHolder(c) : null
+    const name = holder?.name || fullName(c.participant) || `${c.liabilityForm?.participantFirstName || ''} ${c.liabilityForm?.participantLastName || ''}`.trim() || 'Unknown'
     seenCertUrls.add(c.fileUrl)
     certRows.push({
       name,
-      role: humanize(c.participant?.participantType || 'participant'),
-      group: groupLabel(participantById.get(c.participantId)?.groupRegistrationId) || c.participant?.groupRegistration?.groupName || '—',
+      role: holder
+        ? holder.type === 'vendor' ? 'Vendor' : c.staffRegistration?.isVendorStaff ? 'Vendor Staff' : 'Staff'
+        : humanize(c.participant?.participantType || 'participant'),
+      group: holder?.group || groupLabel(participantById.get(c.participantId)?.groupRegistrationId) || c.participant?.groupRegistration?.groupName || '—',
       program: txt(c.programName),
       completed: date(c.completionDate, false),
       expires: date(c.expirationDate, false),

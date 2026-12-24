@@ -146,6 +146,7 @@ interface StaffMember {
   medicalConditions: string | null
   emergencyContact1Name: string | null
   emergencyContact1Phone: string | null
+  certificates?: ParticipantCertificate[]
 }
 
 interface StaffStats {
@@ -880,6 +881,56 @@ function StaffMemberRow({
     }
   }
 
+  async function handleCertificateDecision(cert: ParticipantCertificate, action: 'verify' | 'reject') {
+    const name = `${member.firstName} ${member.lastName}`
+    let body: Record<string, string | null>
+    if (action === 'reject') {
+      const reason = prompt(`Enter reason for rejecting ${name}'s certificate:`)
+      if (!reason) return
+      body = { reason }
+    } else {
+      if (cert.expirationDate) {
+        if (!confirm(`Mark ${name}'s Safe Environment certificate as verified?`)) return
+        body = { notes: null }
+      } else {
+        const expirationDate = prompt(
+          `Verify ${name}'s certificate.\nExpiration date (YYYY-MM-DD), or leave blank if it has none:`,
+          ''
+        )
+        if (expirationDate === null) return
+        body = { notes: null, expirationDate: expirationDate.trim() || null }
+      }
+    }
+
+    setProcessing(true)
+    try {
+      const token = await getToken()
+      const response = await fetch(
+        `/api/admin/events/${eventId}/poros-liability/certificates/${cert.id}/${action}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(body),
+        }
+      )
+      if (response.ok) {
+        onUpdate()
+      } else {
+        const error = await response.json().catch(() => ({}))
+        alert(`Failed to ${action} certificate: ${error.error || 'Unknown error'}`)
+      }
+    } catch {
+      alert(`Failed to ${action} certificate`)
+    } finally {
+      setProcessing(false)
+    }
+  }
+
+  const certificates = member.certificates || []
+  const latestCert = certificates[0]
   const hasMedicalInfo = hasAnyMedicalInfo(member)
   const statusLabel =
     member.formStatus === 'not_submitted' ? 'Not Submitted' :
@@ -922,6 +973,16 @@ function StaffMemberRow({
                 Medical Info
               </div>
             )}
+
+            <div
+              className={`px-2 py-1 border rounded text-xs flex items-center gap-1 ${
+                latestCert ? CERT_STATUS_STYLES[latestCert.status].className : 'bg-gray-50 border-gray-200 text-gray-600'
+              }`}
+              title="Safe Environment certificate status"
+            >
+              <Shield className="w-3 h-3" />
+              {latestCert ? CERT_STATUS_STYLES[latestCert.status].label : 'No Cert'}
+            </div>
           </div>
         </div>
 
@@ -973,6 +1034,73 @@ function StaffMemberRow({
 
       {showDetails && (
         <div className="p-4 bg-gray-50 border-t">
+          <div className="mb-4">
+            <h4 className="font-semibold text-[#1E3A5F] mb-2 flex items-center gap-2 text-sm">
+              <Shield className="w-4 h-4" />
+              Safe Environment Certificate
+            </h4>
+            {certificates.length === 0 ? (
+              <p className="text-sm text-gray-500">No certificate submitted yet.</p>
+            ) : (
+              <div className="space-y-2">
+                {certificates.map((cert) => (
+                  <div
+                    key={cert.id}
+                    className="flex flex-wrap items-center justify-between gap-2 p-2 bg-white border rounded"
+                  >
+                    <div className="text-sm">
+                      <div className="flex items-center gap-2">
+                        <span className={`px-2 py-0.5 border rounded text-xs font-medium ${CERT_STATUS_STYLES[cert.status].className}`}>
+                          {cert.status.toUpperCase()}
+                        </span>
+                        <span className="font-medium">{cert.programName || cert.originalFilename || 'Certificate'}</span>
+                      </div>
+                      <p className="text-xs text-gray-500 mt-1">
+                        Uploaded {new Date(cert.uploadedAt).toLocaleDateString()}
+                        {cert.completionDate && <> | Completed {new Date(cert.completionDate).toLocaleDateString(undefined, { timeZone: 'UTC' })}</>}
+                        {cert.expirationDate && <> | Expires {new Date(cert.expirationDate).toLocaleDateString(undefined, { timeZone: 'UTC' })}</>}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {cert.fileUrl && (
+                        <Button
+                          size="sm"
+                          className="bg-[#1E3A5F] hover:bg-[#1E3A5F]/90 text-white"
+                          onClick={() => window.open(cert.fileUrl!, '_blank')}
+                        >
+                          <Eye className="w-4 h-4 mr-1" />
+                          View
+                        </Button>
+                      )}
+                      {cert.status !== 'verified' && cert.status !== 'expired' && (
+                        <Button
+                          size="sm"
+                          className="bg-green-600 hover:bg-green-700 text-white"
+                          onClick={() => handleCertificateDecision(cert, 'verify')}
+                          disabled={processing}
+                        >
+                          <CheckCircle className="w-4 h-4 mr-1" />
+                          Verify
+                        </Button>
+                      )}
+                      {cert.status !== 'rejected' && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="border-red-300 text-red-600 hover:bg-red-50"
+                          onClick={() => handleCertificateDecision(cert, 'reject')}
+                          disabled={processing}
+                        >
+                          <XCircle className="w-4 h-4 mr-1" />
+                          Reject
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
             {hasMedicalInfo && (
               <div className="col-span-full">

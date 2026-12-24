@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { verifyFormsViewAccess } from '@/lib/api-auth'
+import {
+  certificateHolder,
+  certificateHolderInclude,
+  eventCertificateWhere,
+} from '@/lib/safe-env-certificates'
 
 function escapeCSV(value: string | null | undefined): string {
   if (value === null || value === undefined) return ''
@@ -66,29 +71,14 @@ export async function GET(
         },
       })
     } else if (exportType === 'certificates') {
-      // Export Safe Environment certificates - filter through participant's group registration
+      // Export Safe Environment certificates - chaperones, staff and vendors
       const certs = await prisma.safeEnvironmentCertificate.findMany({
         where: {
           organizationId: effectiveOrgId!,
-          participant: {
-            groupRegistration: {
-              eventId,
-            },
-          },
+          ...eventCertificateWhere(eventId),
         },
         include: {
-          participant: {
-            select: {
-              firstName: true,
-              lastName: true,
-              groupRegistration: {
-                select: {
-                  groupName: true,
-                  parishName: true,
-                },
-              },
-            },
-          },
+          ...certificateHolderInclude,
           verifiedBy: {
             select: {
               firstName: true,
@@ -103,11 +93,10 @@ export async function GET(
         'Holder Name,Group,Parish,Program Name,Completion Date,Expiration Date,Status,Verified By,Verified Date\n'
 
       for (const c of certs) {
-        const holderName = c.participant
-          ? `${c.participant.firstName} ${c.participant.lastName}`
-          : 'Unknown'
-        const groupName = c.participant?.groupRegistration?.groupName || ''
-        const parishName = c.participant?.groupRegistration?.parishName || ''
+        const holder = certificateHolder(c)
+        const holderName = holder.name
+        const groupName = c.participant?.groupRegistration?.groupName || (holder.type === 'participant' ? '' : holder.group)
+        const parishName = holder.parish || ''
         csv += `${escapeCSV(holderName)},${escapeCSV(groupName)},${escapeCSV(parishName)},${escapeCSV(c.programName)},${c.completionDate ? c.completionDate.toISOString().split('T')[0] : ''},${c.expirationDate ? c.expirationDate.toISOString().split('T')[0] : ''},${escapeCSV(c.status)},${c.verifiedBy ? `${c.verifiedBy.firstName} ${c.verifiedBy.lastName}` : ''},${c.verifiedAt ? c.verifiedAt.toISOString().split('T')[0] : ''}\n`
       }
 
